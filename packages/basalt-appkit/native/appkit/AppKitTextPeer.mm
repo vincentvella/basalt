@@ -229,6 +229,89 @@ static void RnApplyEditorColours(NSTextView *_Nullable editor,
 }
 @end
 
+// The scroller around a scrolling multiline field. An NSScrollView keeps every wheel and
+// touchpad scroll it is under, even when its text fits and there is nothing to scroll, so a
+// field in a ScrollView stopped the page from scrolling whenever the pointer was over it. This
+// one keeps a gesture only when it can move in that direction, and otherwise hands it up the
+// responder chain -- to the RnAppKitView it sits in, whose own -scrollWheel: finds the
+// enclosing ScrollView, the way a wheel over a plain view already does.
+//
+// Latched the way browsers latch: a touchpad gesture is decided when it begins and kept
+// through its momentum, and a mouse wheel -- which has no phases -- is decided by the first
+// click of a burst and kept while the clicks keep coming less than kWheelBurst apart. Deciding
+// per event would hand the rest of a fling or a burst to the page the moment the field reached
+// its end, which is the jump scroll latching exists to avoid. A pause starts a new decision,
+// so the next scroll can carry on to the page.
+//
+// And, like a browser's textarea, a field with more text than it shows says so: its overlay
+// scroller, hidden until something scrolls, flashes when the pointer comes over it.
+@interface RnAppKitTextScrollView : NSScrollView
+@end
+
+static const NSTimeInterval kWheelBurst = 0.5;
+
+@implementation RnAppKitTextScrollView {
+  BOOL _rnPassing;
+  NSTimeInterval _rnLastWheel;
+  NSTrackingArea *_rnHover;
+}
+
+- (BOOL)rnOverflows {
+  return NSHeight(self.documentView.frame) > NSHeight(self.contentView.bounds) + 0.5;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_rnHover == nil) {
+    _rnHover = [[NSTrackingArea alloc]
+        initWithRect:NSZeroRect
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow |
+                     NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:_rnHover];
+  }
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+  [super mouseEntered:event];
+  if ([self rnOverflows]) {
+    [self flashScrollers];
+  }
+}
+
+- (BOOL)rnCanScrollBy:(CGFloat)dy {
+  // Asks the clip view where a scroll would land rather than working it out: the document
+  // view's frame need not start at zero, and constrainBoundsRect: knows the insets and edges.
+  // The text view is flipped, so a positive delta (towards the top) lowers the origin.
+  NSClipView *clip = self.contentView;
+  const NSRect now = clip.bounds;
+  const CGFloat step = dy > 0 ? -1 : (dy < 0 ? 1 : 0);
+  if (step == 0) {
+    return [self rnOverflows];
+  }
+  const NSRect moved = [clip constrainBoundsRect:NSOffsetRect(now, 0, step)];
+  return fabs(NSMinY(moved) - NSMinY(now)) > 0.25;
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+  const BOOL began = event.phase == NSEventPhaseBegan || event.phase == NSEventPhaseMayBegin;
+  const BOOL wheel = event.phase == NSEventPhaseNone && event.momentumPhase == NSEventPhaseNone;
+  const BOOL newBurst = wheel && event.timestamp - _rnLastWheel > kWheelBurst;
+  if (wheel) {
+    _rnLastWheel = event.timestamp;
+  }
+  if (began || newBurst) {
+    _rnPassing = ![self rnCanScrollBy:event.scrollingDeltaY];
+  }
+  if (_rnPassing) {
+    [self.nextResponder scrollWheel:event];
+    return;
+  }
+  [super scrollWheel:event];
+}
+@end
+
 NSView *RnPeerNew(BOOL multiline, BOOL secure, BOOL scrollEnabled, NSInteger tag, id owner,
                   id delegate) {
   if (multiline) {
@@ -292,7 +375,7 @@ NSView *RnPeerNew(BOOL multiline, BOOL secure, BOOL scrollEnabled, NSInteger tag
     // that changes the prop has its peer rebuilt. The alternative is a scroll
     // view that is told not to scroll, which means overriding the wheel, the
     // scrollers *and* `scrollRangeToVisible:` to undo what it is for.
-    NSScrollView *scroller = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NSScrollView *scroller = [[RnAppKitTextScrollView alloc] initWithFrame:NSZeroRect];
     // The RnAppKitView behind it draws the background, border and corner
     // radius from React Native's style props, so the scroller paints none of
     // its own -- the same reason the text view does not.
