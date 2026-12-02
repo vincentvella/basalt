@@ -1144,9 +1144,87 @@ void Win32TextInputManager::reportSelectionIfChanged(Entry &entry) {
   }
 }
 
+// Wheel clicks closer together than this are one burst, and follow the first.
+constexpr ULONGLONG kWheelBurstMs = 500;
+
+bool Win32TextInputManager::keepsWheel(Entry &entry, HWND hwnd, WPARAM wparam, LPARAM lparam) {
+  // A wheel goes to the focused window on older Windows, and to the one under
+  // the pointer on 10 and 11. A field that has focus while the pointer is over
+  // the page is the first kind, and that wheel is the page's.
+  // Screen coordinates, signed: a second monitor left of the first is negative.
+  const POINT pointer{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
+  RECT box{};
+  GetWindowRect(hwnd, &box);
+  if (!PtInRect(&box, pointer)) {
+    return false;
+  }
+  const ULONGLONG now = GetTickCount64();
+  if (!entry.wheeled || now - entry.lastWheel > kWheelBurstMs) {
+    // The EDIT scrolls by whole lines and stops with its last line at the
+    // bottom, so it can move down while fewer lines are above the top than
+    // there are lines out of sight, and up while any are above it.
+    bool can = false;
+    if (entry.multiline && entry.scrollEnabled) {
+      const auto first = static_cast<int>(SendMessage(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0));
+      const auto count = static_cast<int>(SendMessage(hwnd, EM_GETLINECOUNT, 0, 0));
+      RECT text{};
+      SendMessage(hwnd, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&text));
+      int lineHeight = 0;
+      if (HDC dc = GetDC(hwnd)) {
+        const HGDIOBJ old = SelectObject(dc, reinterpret_cast<HFONT>(SendMessage(hwnd, WM_GETFONT, 0, 0)));
+        TEXTMETRIC metrics{};
+        if (GetTextMetrics(dc, &metrics)) {
+          lineHeight = metrics.tmHeight;
+        }
+        SelectObject(dc, old);
+        ReleaseDC(hwnd, dc);
+      }
+      const int perPage = lineHeight > 0 ? std::max(1, static_cast<int>(text.bottom - text.top) / lineHeight) : count;
+      // A positive delta is a turn away from the user, which scrolls up.
+      can = GET_WHEEL_DELTA_WPARAM(wparam) > 0 ? first > 0 : first < count - perPage;
+    }
+    entry.wheelKept = can;
+  }
+  entry.wheeled = true;
+  entry.lastWheel = now;
+  return entry.wheelKept;
+}
+
 LRESULT CALLBACK Win32TextInputManager::editProc(
     HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR data) {
   auto *entry = reinterpret_cast<Entry *>(data);
+
+  // A wheel over a field reaches the EDIT before the host, and an EDIT keeps it
+  // whether or not it has anywhere to scroll, so the page behind a multiline
+  // field could not be scrolled from over it. The field keeps a burst only when
+  // it can move that way at the burst's first click, the way a browser latches;
+  // anything else goes to the host window, whose WM_MOUSEWHEEL scrolls the
+  // ScrollView under the pointer. Sideways is never the field's: a multiline
+  // field wraps, and a single-line one follows its caret.
+  if ((message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) && entry != nullptr) {
+    if (message == WM_MOUSEHWHEEL || !keepsWheel(*entry, hwnd, wparam, lparam)) {
+      entry->wheelRemainder = 0;
+      return SendMessage(GetParent(hwnd), message, wparam, lparam);
+    }
+    // Scrolled here rather than left to the EDIT, which did not scroll on a wheel
+    // in CI's test window: this field has no WS_VSCROLL, and nothing documents
+    // what an EDIT without one does with the wheel.
+    UINT perNotch = 3;
+    SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &perNotch, 0);
+    if (perNotch == WHEEL_PAGESCROLL) {
+      RECT text{};
+      SendMessage(hwnd, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&text));
+      perNotch = static_cast<UINT>(std::max<LONG>(1, (text.bottom - text.top) / std::max<LONG>(1, entry->lineHeight)));
+    }
+    entry->wheelRemainder += GET_WHEEL_DELTA_WPARAM(wparam);
+    const int lines = entry->wheelRemainder * static_cast<int>(perNotch) / WHEEL_DELTA;
+    if (lines != 0) {
+      entry->wheelRemainder -= lines * WHEEL_DELTA / static_cast<int>(perNotch);
+      // A positive delta scrolls up, which is a negative line count.
+      SendMessage(hwnd, EM_LINESCROLL, 0, -lines);
+    }
+    return 0;
+  }
 
   if (message == WM_CHAR && entry != nullptr && entry->owner != nullptr) {
     // React Native's contract, the same one both other hosts follow: 'Enter'

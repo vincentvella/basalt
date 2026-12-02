@@ -523,6 +523,64 @@ TEST(textinput_a_multiline_field_scrolls_to_its_cursor) {
   g_object_unref(view);
 }
 
+// A wheel over a multiline field that the field cannot use goes on to the page,
+// judged at the first click of a burst and kept for the rest of it, the way a
+// browser does it. GtkScrolledWindow on its own keeps every scroll while its
+// scrollbar shows, at either end of the text too. Proven against real X wheel
+// events as well (Xvfb and xdotool); this is the decision those rely on.
+TEST(textinput_a_multiline_field_passes_on_wheels_it_cannot_use) {
+  auto manager = makeManager();
+
+  // Text that fits: nothing to scroll, so every wheel is the page's.
+  RnView *shortView = rn_view_new(10);
+  g_object_ref_sink(shortView);
+  manager.update(shortView,
+                 makeTextInput(10, folly::dynamic::object("text", "fits")("multiline", true)));
+  GtkWidget *fits = rn_view_get_editable(shortView);
+  EXPECT(rn_peer_scrolls(fits));
+  gtk_widget_set_size_request(fits, 200, 200);
+  gtk_widget_allocate(fits, 200, 200, -1, nullptr);
+  while (g_main_context_iteration(nullptr, FALSE)) {
+  }
+  EXPECT(rn_peer_wheel_passes(fits, 1.0, 1000));
+  EXPECT(rn_peer_wheel_passes(fits, -1.0, 3000));
+
+  // Text taller than its box, scrolled to the top.
+  RnView *view = rn_view_new(11);
+  g_object_ref_sink(view);
+  manager.update(view,
+                 makeTextInput(11, folly::dynamic::object("text", kManyLines)("multiline", true)));
+  GtkWidget *peer = rn_view_get_editable(view);
+  EXPECT(rn_peer_scrolls(peer));
+  if (!rn_peer_scrolls(peer)) {
+    g_object_unref(view);
+    g_object_unref(shortView);
+    return;
+  }
+  gtk_widget_set_size_request(peer, 200, 40);
+  gtk_widget_allocate(peer, 200, 40, -1, nullptr);
+  while (g_main_context_iteration(nullptr, FALSE)) {
+  }
+  GtkAdjustment *vertical = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(peer));
+  EXPECT(gtk_adjustment_get_upper(vertical) > gtk_adjustment_get_page_size(vertical));
+
+  // Down from the top is the field's.
+  EXPECT(!rn_peer_wheel_passes(peer, 1.0, 10000));
+  // Up in the same burst stays with it even though there is no room upwards:
+  // a burst does not change hands halfway, which is what keeps a page from
+  // lurching as a field hits its end.
+  EXPECT(!rn_peer_wheel_passes(peer, -1.0, 10200));
+  // After a pause it is a new burst, and the field has nowhere to go up.
+  EXPECT(rn_peer_wheel_passes(peer, -1.0, 12000));
+  // And the rest of that burst follows it, down included.
+  EXPECT(rn_peer_wheel_passes(peer, 1.0, 12200));
+  // Sideways is never the field's: the text wraps.
+  EXPECT(rn_peer_wheel_passes(peer, 0.0, 15000));
+
+  g_object_unref(view);
+  g_object_unref(shortView);
+}
+
 // `scrollEnabled: false`, which is the bare text view every multiline field
 // used to be: it grows and the RnView clips, so the text below the box is not
 // shown and not reachable. That is what the prop asks for, and what the other

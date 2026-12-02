@@ -41,6 +41,13 @@ gboolean rn_peer_is_multiline(GtkWidget *peer);
 // widget, so the peer is rebuilt instead.
 gboolean rn_peer_scrolls(GtkWidget *peer);
 
+// Whether a wheel scroll of `dy` at `time_ms` goes past this field to the page:
+// it does when the field cannot move that way, judged at the first click of a
+// burst (clicks under 500ms apart) and kept for the rest of it. TRUE for a field
+// that does not scroll. What the peer's own scroll controller decides on each
+// wheel click; here so a test can ask without synthesising one.
+gboolean rn_peer_wheel_passes(GtkWidget *peer, double dy, guint32 time_ms);
+
 // The widget inside the peer that holds the text: the text view for a
 // multiline field however it is wrapped, and the peer itself for a single-line
 // one.

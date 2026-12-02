@@ -71,7 +71,15 @@ Win32MountingManager *gCurrentManager = nullptr;
 // answered with DefWindowProc alone would leave `eventCount` at zero and every
 // staleness check trivially satisfied. That is the shape of a test that passes
 // while the thing it describes is broken.
+// Wheels that reached the host window, which is where a field sends one it
+// does not keep.
+int gHostWheels = 0;
+
 LRESULT CALLBACK testHostProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+    gHostWheels++;
+    return 0;
+  }
   if (message == WM_COMMAND && gCurrentManager != nullptr &&
       gCurrentManager->handleControlCommand(wparam, lparam)) {
     return 0;
@@ -363,6 +371,27 @@ std::string describeRect(const RECT &rect) {
 }
 
 } // namespace
+
+// A wheel sent to the control, as Windows sends one: to the window under the
+// pointer, with the pointer in screen coordinates. Positive notches scroll
+// down, the opposite of WM_MOUSEWHEEL's sign.
+void wheel(HWND control, int notches, POINT at) {
+  SendMessage(control,
+              WM_MOUSEWHEEL,
+              MAKEWPARAM(0, -notches * WHEEL_DELTA),
+              MAKELPARAM(static_cast<WORD>(at.x), static_cast<WORD>(at.y)));
+}
+
+POINT centreOf(HWND control) {
+  RECT box{};
+  GetWindowRect(control, &box);
+  return POINT{(box.left + box.right) / 2, (box.top + box.bottom) / 2};
+}
+
+// Longer than its box: wraps well past the bottom of a 44px field.
+const char *const kWrapsPastTheBox = "one two three four five six seven eight nine ten eleven "
+                                     "twelve thirteen fourteen fifteen sixteen seventeen eighteen "
+                                     "nineteen twenty twenty-one twenty-two twenty-three";
 
 // A mounted field gets a real control, and the host's window is its parent.
 TEST(win32_a_text_input_mounts_a_real_control) {
@@ -1788,6 +1817,73 @@ TEST(win32_submit_behavior_submit_on_a_multiline_field_inserts_nothing) {
 
   EXPECT_EQ(textOf(control), std::string("a"));
   EXPECT(GetFocus() == control);
+
+  manager->destroySurfaceRoot(kSurfaceId);
+}
+
+// A wheel over a multiline field reaches the EDIT first, and an EDIT keeps it
+// whether or not it can scroll, so the page behind could not be scrolled from
+// over a field. Now the field keeps a burst of clicks only when it can move
+// that way at the first of them, as a browser does, and sends the rest to the
+// host window, whose wheel handling scrolls the ScrollView under the pointer.
+TEST(win32_a_multiline_field_that_fits_passes_wheels_to_the_host) {
+  auto manager = makeManager();
+  RnWin32View *root = manager->createSurfaceRoot(kSurfaceId);
+  root->setFrame(0, 0, 800, 600);
+  FieldOptions options;
+  options.multiline = true;
+  options.text = "fits";
+  mount(*manager, kSurfaceId, makeField(10, 20, 30, 300, 200, options));
+  manager->syncTextInputBounds(root);
+  HWND control = peerOf(manager->viewForTag(10));
+  EXPECT(control != nullptr);
+
+  gHostWheels = 0;
+  wheel(control, 1, centreOf(control));
+  EXPECT_EQ(gHostWheels, 1);
+  Sleep(600);
+  wheel(control, -1, centreOf(control));
+  EXPECT_EQ(gHostWheels, 2);
+
+  manager->destroySurfaceRoot(kSurfaceId);
+}
+
+TEST(win32_a_multiline_field_keeps_a_burst_it_can_use_and_passes_the_next) {
+  auto manager = makeManager();
+  RnWin32View *root = manager->createSurfaceRoot(kSurfaceId);
+  root->setFrame(0, 0, 800, 600);
+  FieldOptions options;
+  options.multiline = true;
+  options.text = kWrapsPastTheBox;
+  mount(*manager, kSurfaceId, makeField(10, 20, 30, 200, 44, options));
+  manager->syncTextInputBounds(root);
+  HWND control = peerOf(manager->viewForTag(10));
+  EXPECT(control != nullptr);
+  EXPECT(SendMessage(control, EM_GETLINECOUNT, 0, 0) > 3);
+
+  // Down from the top is the field's: it scrolls, and the host hears nothing.
+  gHostWheels = 0;
+  wheel(control, 1, centreOf(control));
+  EXPECT_EQ(gHostWheels, 0);
+  EXPECT(SendMessage(control, EM_GETFIRSTVISIBLELINE, 0, 0) > 0);
+
+  // Back at the top, a new burst upwards has nowhere to go, so it is the page's,
+  // and the rest of that burst follows it, down included.
+  SendMessage(control, EM_LINESCROLL, 0, -1000);
+  Sleep(600);
+  wheel(control, -1, centreOf(control));
+  EXPECT_EQ(gHostWheels, 1);
+  wheel(control, 1, centreOf(control));
+  EXPECT_EQ(gHostWheels, 2);
+  EXPECT_EQ(static_cast<int>(SendMessage(control, EM_GETFIRSTVISIBLELINE, 0, 0)), 0);
+
+  // A wheel the field receives with the pointer elsewhere -- older Windows sends
+  // it to the focused window -- is the page's too.
+  Sleep(600);
+  RECT box{};
+  GetWindowRect(control, &box);
+  wheel(control, 1, POINT{box.right + 50, box.bottom + 50});
+  EXPECT_EQ(gHostWheels, 3);
 
   manager->destroySurfaceRoot(kSurfaceId);
 }

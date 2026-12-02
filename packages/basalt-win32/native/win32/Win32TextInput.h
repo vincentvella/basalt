@@ -269,6 +269,15 @@ class Win32TextInputManager {
     // is made. Remembered so a change rebuilds the peer the way a change of
     // `multiline` does.
     bool scrollEnabled{true};
+    // The wheel latch: whether the current burst of wheel clicks stays in the
+    // field or goes on to the page, decided at its first click. See
+    // `keepsWheel`.
+    bool wheelKept{false};
+    bool wheeled{false};
+    ULONGLONG lastWheel{0};
+    // Wheel delta not yet turned into whole lines: a high-resolution wheel sends
+    // fractions of a notch.
+    int wheelRemainder{0};
 
     // Yoga resolves border and padding into contentInsets, so the same twelve
     // points mean the same thing in a field as in a <View>. Applied by placing
@@ -336,6 +345,8 @@ class Win32TextInputManager {
   // anything else still chains correctly.
   static LRESULT CALLBACK
   editProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR data);
+  // Whether a WM_MOUSEWHEEL that reached the control is the field's to scroll.
+  static bool keepsWheel(Entry &entry, HWND hwnd, WPARAM wparam, LPARAM lparam);
 
   // Focus back to the host window, which is this platform's "nothing is
   // focused": see the `blur` command, which says why. Used by that command and
