@@ -1,36 +1,58 @@
-/* Full width and left aligned, because the last column is a sentence. */
+/* Full width and left aligned, because the last column is a sentence.
+ *
+ * This styles its own cells rather than inheriting them. The table is used in
+ * two places that are not styled alike: the docs pages put it inside
+ * Fumadocs' `.prose`, which gives every th and td padding and a rule, and the
+ * landing page does not -- so on the landing page the columns ran together
+ * with nothing between them and the header read "SupportedFast RefreshWhat it
+ * is". Carrying its own padding and borders makes it look the same in both.
+ *
+ * The variables here are Fumadocs'. They used to be Docusaurus' `--ifm-*`,
+ * left behind when the site moved, and a `var()` naming something nobody
+ * defines resolves to nothing: the mono column was not mono and the muted
+ * text was not muted.
+ */
 .matrix {
   display: table;
   width: 100%;
   margin-bottom: 2rem;
   font-size: 0.95rem;
+  border-collapse: collapse;
+}
+
+.matrix th,
+.matrix td {
+  padding: 0.55rem 0.9rem 0.55rem 0;
+  border-bottom: 1px solid var(--color-fd-border);
+  vertical-align: top;
 }
 
 .matrix th {
   text-align: left;
   white-space: nowrap;
+  font-weight: 600;
 }
 
 .version {
-  font-family: var(--ifm-font-family-monospace);
+  font-family: var(--font-mono, ui-monospace, monospace);
   white-space: nowrap;
 }
 
 .verified {
   display: block;
   margin-top: 0.15rem;
-  font-family: var(--ifm-font-family-base);
+  font-family: inherit;
   font-size: 0.75rem;
-  color: var(--ifm-color-emphasis-600);
+  color: var(--color-fd-muted-foreground);
 }
 
 .fast {
   white-space: nowrap;
-  color: var(--ifm-color-emphasis-700);
+  color: var(--color-fd-muted-foreground);
 }
 
 .note {
-  color: var(--ifm-color-emphasis-700);
+  color: var(--color-fd-muted-foreground);
 }
 
 /* The same three colours the support table uses for the same three answers,
@@ -58,17 +80,17 @@
   background: #8d4a5f;
 }
 
-:global([data-theme="dark"]) .yes {
+:global(.dark) .yes {
   background: #4caf50;
   color: #16181d;
 }
 
-:global([data-theme="dark"]) .untested {
+:global(.dark) .untested {
   background: #e8ad3c;
   color: #16181d;
 }
 
-:global([data-theme="dark"]) .no {
+:global(.dark) .no {
   background: #bd7c90;
   color: #16181d;
 }
