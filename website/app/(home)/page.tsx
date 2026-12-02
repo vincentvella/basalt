@@ -175,7 +175,9 @@ function Hero() {
         <p className="mx-auto mb-8 max-w-2xl text-fd-muted-foreground">
           Build desktop apps for Mac, Windows and Linux with React Native. The
           same components you already write, running as real native windows,
-          menus and controls, with no browser packed inside.
+          menus and controls, with no browser packed inside. Basalt, also
+          written BasaltJS, is an alternative to Electron and Tauri for teams
+          who already have a React Native app.
         </p>
         <div className="mx-auto mb-8 max-w-md text-left">
           <DynamicCodeBlock
