@@ -133,6 +133,135 @@ static void ensure_peer_css(void) {
   g_object_unref(provider);
 }
 
+// A scroll over a multiline field that the field cannot use goes to the page
+// around it, latched the way browsers latch, which is what the AppKit host does
+// too. GtkScrolledWindow keeps every scroll while its scrollbar shows -- at
+// either end of the text as well -- so a page could not be scrolled with the
+// pointer over a long field that had reached its end.
+//
+// The scrolled window's own two scroll controllers are private, so they are not
+// asked: a controller added here runs first, being the newest in its phase (GTK
+// runs a widget's controllers newest first), and blocks their handlers for a
+// scroll the field passes on. The scroll then propagates past the field to the
+// GtkScrollViewManager controller on the page, unhandled. The scrolling GTK does
+// itself, its step and its deceleration, is left as it was.
+namespace {
+
+// Wheel clicks closer together than this are one burst, and follow the first.
+constexpr guint32 kWheelBurstMs = 500;
+
+struct ScrollLatch {
+  GtkWidget *scroller{nullptr};
+  GtkEventController *own{nullptr};
+  bool gesture{false};
+  bool decided{false};
+  bool passing{false};
+  bool blocked{false};
+  bool wheeled{false};
+  guint32 lastWheel{0};
+};
+
+bool fieldCanScroll(GtkWidget *scroller, double dy) {
+  // Sideways: the text wraps, so there is never anywhere to go.
+  if (dy == 0.0) {
+    return false;
+  }
+  GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
+  const double value = gtk_adjustment_get_value(adj);
+  const double room = gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj);
+  return dy > 0.0 ? value < room - 0.5 : value > gtk_adjustment_get_lower(adj) + 0.5;
+}
+
+void setBlocked(ScrollLatch *latch, bool block) {
+  if (latch->blocked == block) {
+    return;
+  }
+  latch->blocked = block;
+  GListModel *controllers = gtk_widget_observe_controllers(latch->scroller);
+  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+    auto *controller = static_cast<GtkEventController *>(g_list_model_get_item(controllers, i));
+    if (GTK_IS_EVENT_CONTROLLER_SCROLL(controller) && controller != latch->own) {
+      // GtkScrolledWindow connects them with itself as the data.
+      if (block) {
+        g_signal_handlers_block_matched(controller, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr,
+                                        latch->scroller);
+      } else {
+        g_signal_handlers_unblock_matched(controller, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr,
+                                          latch->scroller);
+      }
+    }
+    g_object_unref(controller);
+  }
+  g_object_unref(controllers);
+}
+
+bool wheelPasses(ScrollLatch *latch, double dy, guint32 time) {
+  if (!latch->wheeled || time - latch->lastWheel > kWheelBurstMs) {
+    latch->passing = !fieldCanScroll(latch->scroller, dy);
+  }
+  latch->wheeled = true;
+  latch->lastWheel = time;
+  return latch->passing;
+}
+
+void onLatchBegin(GtkEventControllerScroll *, gpointer data) {
+  auto *latch = static_cast<ScrollLatch *>(data);
+  latch->gesture = true;
+  latch->decided = false;
+  // So the scrolled window sees its gesture begin; whether it scrolls is decided
+  // on the first delta, which this signal does not carry.
+  setBlocked(latch, false);
+}
+
+void onLatchEnd(GtkEventControllerScroll *, gpointer data) {
+  // The block stays as it was, so a gesture passed to the page does not leave
+  // the field coasting through GTK's deceleration as well.
+  static_cast<ScrollLatch *>(data)->gesture = false;
+}
+
+gboolean onLatchScroll(GtkEventControllerScroll *controller, double, double dy, gpointer data) {
+  auto *latch = static_cast<ScrollLatch *>(data);
+  if (latch->gesture) {
+    // A touchpad gesture keeps the target it chose as it began, through its end.
+    if (!latch->decided) {
+      latch->passing = !fieldCanScroll(latch->scroller, dy);
+      latch->decided = true;
+    }
+  } else {
+    wheelPasses(latch, dy, gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(controller)));
+  }
+  setBlocked(latch, latch->passing);
+  return GDK_EVENT_PROPAGATE;
+}
+
+void addScrollLatch(GtkWidget *scroller) {
+  auto *latch = new ScrollLatch();
+  latch->scroller = scroller;
+  latch->own = gtk_event_controller_scroll_new(static_cast<GtkEventControllerScrollFlags>(
+      GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES | GTK_EVENT_CONTROLLER_SCROLL_KINETIC));
+  gtk_event_controller_set_propagation_phase(latch->own, GTK_PHASE_CAPTURE);
+  g_signal_connect(latch->own, "scroll-begin", G_CALLBACK(onLatchBegin), latch);
+  g_signal_connect(latch->own, "scroll-end", G_CALLBACK(onLatchEnd), latch);
+  g_signal_connect(latch->own, "scroll", G_CALLBACK(onLatchScroll), latch);
+  g_object_set_data_full(G_OBJECT(scroller), "rn-scroll-latch", latch,
+                         [](gpointer data) { delete static_cast<ScrollLatch *>(data); });
+  gtk_widget_add_controller(scroller, latch->own);
+}
+
+} // namespace
+
+gboolean rn_peer_wheel_passes(GtkWidget *peer, double dy, guint32 time_ms) {
+  auto *latch = peer != nullptr
+      ? static_cast<ScrollLatch *>(g_object_get_data(G_OBJECT(peer), "rn-scroll-latch"))
+      : nullptr;
+  if (latch == nullptr) {
+    return TRUE;
+  }
+  const bool passes = wheelPasses(latch, dy, time_ms);
+  setBlocked(latch, passes);
+  return passes ? TRUE : FALSE;
+}
+
 GtkWidget *rn_peer_new(gboolean multiline, gboolean scroll_enabled) {
   if (!multiline) {
     return gtk_text_new();
@@ -189,6 +318,7 @@ GtkWidget *rn_peer_new(gboolean multiline, gboolean scroll_enabled) {
   // props, so the scroller frames nothing of its own.
   gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroller), FALSE);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), view);
+  addScrollLatch(scroller);
   return scroller;
 }
 
