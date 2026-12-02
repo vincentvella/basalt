@@ -496,6 +496,74 @@ TEST(textinput_a_multiline_field_scrolls_to_its_caret) {
   }
 }
 
+// Counts the wheel events a view hands up the responder chain, standing in for the
+// RnAppKitView and ScrollView above a field.
+@interface RnWheelRecorder : NSResponder
+@property(nonatomic, assign) int wheels;
+@end
+
+@implementation RnWheelRecorder
+- (void)scrollWheel:(NSEvent *)event {
+  (void)event;
+  _wheels++;
+}
+@end
+
+// A mouse-wheel click `at` seconds into the test: the field latches a burst of clicks less than
+// half a second apart, so the tests say when each one happens.
+static NSEvent *wheelEvent(int32_t lines, double at) {
+  CGEventRef cg = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, lines);
+  CGEventSetTimestamp(cg, (CGEventTimestamp)((1000.0 + at) * 1e9));
+  NSEvent *event = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  return event;
+}
+
+// A scrolling multiline field keeps only the scrolls it can use. An NSScrollView keeps every
+// one it is under, so a field inside a ScrollView stopped the page scrolling whenever the
+// pointer was over it -- found in Launchbay's listing editor, where every field fits its text.
+TEST(textinput_a_multiline_field_passes_on_scrolls_it_cannot_use) {
+  @autoreleasepool {
+    basalt::AppKitMountingManager manager;
+    RnAppKitView *view =
+        mountField(manager, 68, folly::dynamic::object("text", "short")("multiline", true));
+    NSView *peer = fieldOf(view);
+    EXPECT([peer isKindOfClass:[NSScrollView class]]);
+    RnWheelRecorder *above = [RnWheelRecorder new];
+    peer.nextResponder = above;
+    [peer scrollWheel:wheelEvent(-3, 0)];
+    [peer scrollWheel:wheelEvent(3, 2)];
+    EXPECT_EQ(above.wheels, 2);
+    manager.destroySurfaceRoot(kSurfaceId);
+  }
+  @autoreleasepool {
+    basalt::AppKitMountingManager manager;
+    RnAppKitView *view = mountField(
+        manager, 69, folly::dynamic::object("text", kManyLines.UTF8String)("multiline", true));
+    NSView *peer = fieldOf(view);
+    NSTextView *editor = editorOf(view);
+    [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+    RnWheelRecorder *above = [RnWheelRecorder new];
+    peer.nextResponder = above;
+    // At the top of text taller than the box: down is the field's to scroll, up is not.
+    [peer scrollWheel:wheelEvent(-3, 0)];
+    EXPECT_EQ(above.wheels, 0);
+    [editor scrollPoint:NSZeroPoint];  // the top of the text, in the text view's own coordinates
+    // Up, but in the same burst: latched to the field, the way a browser keeps a burst of wheel
+    // clicks on the textarea it started in rather than jumping to the page midway.
+    [peer scrollWheel:wheelEvent(3, 0.2)];
+    EXPECT_EQ(above.wheels, 0);
+    // After a pause it is a new burst, decided afresh: at the top, up goes to the page.
+    [editor scrollPoint:NSZeroPoint];
+    [peer scrollWheel:wheelEvent(3, 1.5)];
+    EXPECT_EQ(above.wheels, 1);
+    // And the rest of that burst follows it there.
+    [peer scrollWheel:wheelEvent(-3, 1.7)];
+    EXPECT_EQ(above.wheels, 2);
+    manager.destroySurfaceRoot(kSurfaceId);
+  }
+}
+
 // `scrollEnabled: false`, which is the bare text view every multiline field
 // used to be: it grows and the view behind it clips, so the text below the box
 // is not shown and not reachable. That is what the prop asks for, and what the
