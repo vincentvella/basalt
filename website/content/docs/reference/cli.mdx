@@ -85,7 +85,7 @@ adds an npm script per desktop, so `npm run linux` is the same thing.
 | `--host-binary <path>` | | the host executable to run, if it is not somewhere obvious |
 | `--module <string>` | | the `AppRegistry` name to start, if it is not `app.json`'s |
 | `--bundle <path>` | `build/main.jsbundle.js` | where the release bundle is written and read |
-| `--entry-file <path>` | `index.js` | the app entry point |
+| `--entry-file <path>` | `package.json`'s `main`, else `index.js` | the app entry point |
 
 Through an npm script, options need `--` first:
 
@@ -145,7 +145,7 @@ inside a signed bundle is the kind of thing nobody finds until after it ships.
 | `--jobs <number>` | | parallelism for `--build` |
 | `--host-binary <path>` | | the `basalt_appkit` to package, if it is not somewhere obvious |
 | `--module <string>` | | the `AppRegistry` name, if it is not `app.json`'s |
-| `--entry-file <path>` | `index.js` | the app entry point |
+| `--entry-file <path>` | `package.json`'s `main`, else `index.js` | the app entry point |
 | `--sign <identity>` | | codesigning identity; else `BASALT_SIGN_IDENTITY`, else ad hoc |
 | `--out <path>` | `build/release` | where the app goes |
 
@@ -211,7 +211,7 @@ npx basalt-bundle --platform linux --bundle-output build/main.jsbundle.js
 | --- | --- |
 | `--platform <name>` | `linux` |
 | `--project-root <path>` | the working directory |
-| `--entry-file <path>` | `index.js` |
+| `--entry-file <path>` | `package.json`'s `main`, else `index.js` |
 | `--bundle-output <path>` | |
 | `--assets-dest <path>` | |
 | `--config <path>` | |
