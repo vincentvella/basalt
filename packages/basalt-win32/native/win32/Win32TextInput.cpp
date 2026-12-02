@@ -1203,8 +1203,27 @@ LRESULT CALLBACK Win32TextInputManager::editProc(
   // field wraps, and a single-line one follows its caret.
   if ((message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) && entry != nullptr) {
     if (message == WM_MOUSEHWHEEL || !keepsWheel(*entry, hwnd, wparam, lparam)) {
+      entry->wheelRemainder = 0;
       return SendMessage(GetParent(hwnd), message, wparam, lparam);
     }
+    // Scrolled here rather than left to the EDIT, which did not scroll on a wheel
+    // in CI's test window: this field has no WS_VSCROLL, and nothing documents
+    // what an EDIT without one does with the wheel.
+    UINT perNotch = 3;
+    SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &perNotch, 0);
+    if (perNotch == WHEEL_PAGESCROLL) {
+      RECT text{};
+      SendMessage(hwnd, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&text));
+      perNotch = static_cast<UINT>(std::max<LONG>(1, (text.bottom - text.top) / std::max<LONG>(1, entry->lineHeight)));
+    }
+    entry->wheelRemainder += GET_WHEEL_DELTA_WPARAM(wparam);
+    const int lines = entry->wheelRemainder * static_cast<int>(perNotch) / WHEEL_DELTA;
+    if (lines != 0) {
+      entry->wheelRemainder -= lines * WHEEL_DELTA / static_cast<int>(perNotch);
+      // A positive delta scrolls up, which is a negative line count.
+      SendMessage(hwnd, EM_LINESCROLL, 0, -lines);
+    }
+    return 0;
   }
 
   if (message == WM_CHAR && entry != nullptr && entry->owner != nullptr) {

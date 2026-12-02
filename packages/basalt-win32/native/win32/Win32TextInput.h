@@ -275,6 +275,9 @@ class Win32TextInputManager {
     bool wheelKept{false};
     bool wheeled{false};
     ULONGLONG lastWheel{0};
+    // Wheel delta not yet turned into whole lines: a high-resolution wheel sends
+    // fractions of a notch.
+    int wheelRemainder{0};
 
     // Yoga resolves border and padding into contentInsets, so the same twelve
     // points mean the same thing in a field as in a <View>. Applied by placing
