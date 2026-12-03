@@ -467,7 +467,9 @@ jobs:
       # To start publish.yml. No id-token here: this job does not publish, it
       # asks the workflow that does.
       actions: write
-      contents: read
+      # To create the GitHub release at the end, which is the only thing here
+      # that writes to the repository.
+      contents: write
     steps:
       # Handing off rather than calling, which is the whole point and is not
       # obvious. npm matches the OIDC token's *calling* workflow, so
@@ -529,3 +531,60 @@ jobs:
           done
           echo "publish.yml did not finish within forty-five minutes"
           exit 1
+
+      # The packages are on npm by here, and until now that is where it
+      # stopped: the tag existed, the registry had it, and the Releases page
+      # said nothing. 0.2.11, 0.2.12 and 0.2.13 all shipped that way and were
+      # written up by hand days later, each time because somebody noticed the
+      # page was behind rather than because anything reported it.
+      #
+      # So the release is created here, from the generated notes, and the
+      # body says plainly that it is a placeholder. That is a deliberate
+      # trade: generated notes are a worse read than the hand-written ones
+      # this project has had, and the point is not to replace them -- it is
+      # that a reader who arrives before anybody writes them finds the
+      # version, its commits and its diff, rather than a page that stops two
+      # releases back.
+      #
+      # It never overwrites. A release that already exists is left exactly as
+      # it is, so writing the notes before the tag, or editing them after,
+      # both win over this.
+      #
+      # Generated notes list merged pull requests and nothing else. For 0.2.13
+      # that is one line, and the three commits that went straight to main in
+      # the same range do not appear at all -- so on a release whose work did
+      # not go through a pull request the placeholder is close to empty. That
+      # is another reason it says to replace it rather than pretending to be
+      # the changelog.
+      - name: A release on the Releases page, so it cannot fall behind npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG already has a release; leaving it alone"
+            exit 0
+          fi
+
+          # The commit and pull-request list GitHub assembles for this tag.
+          # Asked for through the API rather than `--generate-notes`, so that
+          # the preamble below can go above it.
+          generated=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG" --jq .body)
+
+          {
+            echo "All eight packages are on npm at \`${TAG#v}\` with SLSA provenance."
+            echo
+            echo "_These notes are the commit list, written by the release"
+            echo "workflow because nothing else had written any. Replace them"
+            echo "with the real ones: what changed, and why it matters._"
+            echo
+            echo "$generated"
+          } > release-notes.md
+
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+            --title "${TAG#v}" --notes-file release-notes.md --latest --verify-tag
+          echo "created the release for $TAG"
+
