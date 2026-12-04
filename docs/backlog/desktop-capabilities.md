@@ -95,8 +95,8 @@ has gone unrecorded until now.
 - **Packaging is macOS and Linux only, and shallow.** `react-native run-macos`
   builds a real `.app`: `Info.plist`, an identifier, declared URL schemes, and
   an ad-hoc signature, which macOS requires before it will grant notification
-  permission at all. What it does not do is an icon (`.icns` needs `iconutil`),
-  a real signing identity, notarisation, or a `.dmg`. `run-linux` writes a
+  permission at all. `package-macos` adds the icon, a Developer ID signature
+  and, with `--notarize`, notarisation; there is still no `.dmg`. `run-linux` writes a
   `.desktop` file and does not install it: putting a file in
   `~/.local/share/applications` is a change to the session that a build command
   should not make on its own, and there is no `.deb`, `.rpm` or Flatpak.
