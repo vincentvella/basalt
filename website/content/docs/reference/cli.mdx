@@ -148,8 +148,9 @@ inside a signed bundle is the kind of thing nobody finds until after it ships.
 | `--entry-file <path>` | `package.json`'s `main`, else `index.js` | the app entry point |
 | `--sign <identity>` | | codesigning identity; else `BASALT_SIGN_IDENTITY`, else ad hoc |
 | `--out <path>` | `build/release` | where the app goes |
+| `--notarize` | | notarize and staple the signed app; needs `--sign` and credentials (below) |
 
-### Signing, and the step this does not take
+### Signing and notarizing
 
 Without `--sign` the app is signed ad hoc, which is enough to run it here and
 not enough to give it to anybody.
@@ -162,11 +163,31 @@ npx react-native package-macos --build \
 A Developer ID adds the hardened runtime and a secure timestamp, both of which
 notarization requires, and signs
 [`basalt.entitlements`](/docs/reference/app-json#basaltentitlements) into every
-executable in the bundle.
+executable in the bundle. Gatekeeper's answer to that alone is "Unnotarized
+Developer ID": a downloaded copy still won't open with a double-click.
 
-**Notarization is yours.** With a Developer ID signature Gatekeeper's answer is
-"Unnotarized Developer ID", and `notarytool` plus a DMG or a zip to staple it
-to are the remaining steps. Basalt takes neither.
+`--notarize` takes the last step. It zips the signed app, sends it to Apple's
+notary service with `notarytool submit --wait`, staples the ticket to the
+`.app` so Gatekeeper accepts it offline too, and zips it again. That second
+zip, `build/release/<Name>.zip`, is the one to hand out.
+
+```bash
+npx react-native package-macos --build --notarize \
+  --sign "Developer ID Application: Your Name (TEAMID)"
+```
+
+The credentials come from the environment, never from a flag, so they stay out
+of shell history:
+
+| variable | |
+| --- | --- |
+| `BASALT_NOTARY_PROFILE` | a keychain profile, made once with `xcrun notarytool store-credentials` |
+| `BASALT_NOTARY_KEY`, `BASALT_NOTARY_KEY_ID`, `BASALT_NOTARY_ISSUER` | an App Store Connect API key: the `.p8` file, its key id and the issuer id |
+
+The profile wins when both are set. An API key needs the Developer role or
+higher. A rejection fails the command with notarytool's log, which names each
+file Apple refused and why. Both checks, a real identity and credentials, run
+before the build, so a missing one costs seconds rather than a release build.
 
 <Callout type="idea" title="A release host is built twice over">
 `--build` configures this one with `CMAKE_BUILD_TYPE=Release` into

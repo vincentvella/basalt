@@ -25,7 +25,7 @@ import * as path from 'node:path';
 import {bundleWithAssets, writeExpoAppConfig} from './bundleWithAssets';
 import {packageApp, readAppConfig} from './packageApp';
 import type {PackagePlatform} from './packageApp';
-import {copyResources, embedLibraries, signApp} from './releaseMacos';
+import {copyResources, embedLibraries, notarizeApp, notaryCredentials, signApp} from './releaseMacos';
 import {isPortTaken, startMetro} from './metro';
 
 const DEFAULT_PORT = 8081;
@@ -1518,6 +1518,8 @@ export type PackageOptions = RunOptions & {
   sign?: string;
   /** `--out`: the directory the `.app` goes in. */
   out?: string;
+  /** `--notarize`: send the signed app to Apple's notary service and staple the ticket. */
+  notarize?: boolean;
 };
 
 /**
@@ -1537,6 +1539,18 @@ export async function packageDesktop(
 ): Promise<string> {
   if (target.platform !== 'macos') {
     throw new Error(`packaging for ${target.label ?? target.platform} is not written yet; only macOS is`);
+  }
+  const identity = options.sign ?? process.env.BASALT_SIGN_IDENTITY;
+  // Checked before the build rather than after it: the build takes minutes.
+  const credentials = options.notarize ? notaryCredentials(process.env) : null;
+  if (options.notarize && (!identity || identity === '-')) {
+    throw new Error('--notarize needs a Developer ID signature: pass --sign, or set BASALT_SIGN_IDENTITY');
+  }
+  if (options.notarize && !credentials) {
+    throw new Error(
+      '--notarize needs credentials: BASALT_NOTARY_PROFILE (a profile from `xcrun notarytool store-credentials`), ' +
+        'or BASALT_NOTARY_KEY, BASALT_NOTARY_KEY_ID and BASALT_NOTARY_ISSUER (an App Store Connect API key)',
+    );
   }
   const projectRoot = context.root;
   const hostBinary = options.build
@@ -1577,12 +1591,16 @@ export async function packageDesktop(
   const libraries = embedLibraries(appDir, packaged.launchPath);
   console.log(`==> embedded ${libraries.length} libraries: ${libraries.join(', ')}`);
 
-  const identity = options.sign ?? process.env.BASALT_SIGN_IDENTITY;
   signApp(appDir, {
     identity,
     entitlements: config.entitlements && path.resolve(projectRoot, config.entitlements),
   });
   console.log(`==> signed ${identity ? `as ${identity}` : 'ad hoc (pass --sign to distribute)'}`);
+  if (credentials) {
+    console.log('==> notarizing (Apple usually answers within a few minutes)');
+    const zip = notarizeApp(appDir, credentials);
+    console.log(`==> notarized and stapled; ${path.relative(projectRoot, zip)} is the one to hand out`);
+  }
   console.log(`==> ${path.relative(projectRoot, appDir)}`);
   return appDir;
 }
@@ -1608,6 +1626,7 @@ export function makePackageCommand(target: Target) {
       {name: '--entry-file <path>', description: "the app entry point; else package.json's main"},
       {name: '--sign <identity>', description: 'codesigning identity; else BASALT_SIGN_IDENTITY, else ad hoc'},
       {name: '--out <path>', description: 'where the app goes', default: path.join('build', 'release')},
+      {name: '--notarize', description: 'notarize and staple the signed app (needs --sign and BASALT_NOTARY_* credentials)'},
     ],
   };
 }

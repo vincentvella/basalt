@@ -15,6 +15,8 @@
  *   copyResources    what the app declares in app.json `basalt.resources`
  *   signApp          inside out, with a Developer ID and the hardened runtime
  *                    when one is given
+ *   notarizeApp      with --notarize: Apple's notary service, then the ticket
+ *                    stapled to the app
  *
  * The icon is not here: packageApp.ts makes it on every run, so that a
  * development run shows it too.
@@ -229,4 +231,68 @@ export function signApp(appDir: string, {identity, entitlements}: SignOptions): 
   }
   run('codesign', [...base, ...(entitlements ? ['--entitlements', entitlements] : []), appDir]);
   run('codesign', ['--verify', '--deep', '--strict', appDir]);
+}
+
+/**
+ * How `notarytool` authenticates, from the environment: a keychain profile
+ * (`xcrun notarytool store-credentials` makes one, and keeps the secret in the
+ * keychain), else an App Store Connect API key. Null when neither is set.
+ */
+export function notaryCredentials(env: NodeJS.ProcessEnv): string[] | null {
+  if (env.BASALT_NOTARY_PROFILE) {
+    return ['--keychain-profile', env.BASALT_NOTARY_PROFILE];
+  }
+  const {BASALT_NOTARY_KEY: key, BASALT_NOTARY_KEY_ID: keyId, BASALT_NOTARY_ISSUER: issuer} = env;
+  if (key && keyId && issuer) {
+    return ['--key', key, '--key-id', keyId, '--issuer', issuer];
+  }
+  if (key || keyId || issuer) {
+    throw new Error('an API key needs all three of BASALT_NOTARY_KEY, BASALT_NOTARY_KEY_ID and BASALT_NOTARY_ISSUER');
+  }
+  return null;
+}
+
+/** The submission id and status from `notarytool submit --wait --output-format json`. */
+export function parseNotaryResult(stdout: string): {id: string | null; status: string} {
+  try {
+    const result = JSON.parse(stdout) as {id?: string; status?: string};
+    return {id: result.id ?? null, status: result.status ?? 'unknown'};
+  } catch {
+    return {id: null, status: 'unknown'};
+  }
+}
+
+/**
+ * Sends a signed app to Apple's notary service, waits for the verdict, and
+ * staples the ticket to the app, so Gatekeeper accepts it offline too. Leaves
+ * `<App>.zip` beside the app, made after stapling: the zip to hand out.
+ */
+export function notarizeApp(appDir: string, credentials: string[]): string {
+  const zip = appDir.replace(/\.app$/, '.zip');
+  const zipApp = () => {
+    fs.rmSync(zip, {force: true});
+    run('ditto', ['-c', '-k', '--keepParent', appDir, zip]);
+  };
+  zipApp();
+  // Not run(): notarytool exits non-zero on a rejection, and the JSON it still
+  // prints is what says why.
+  const submit = spawnSync(
+    'xcrun',
+    ['notarytool', 'submit', zip, ...credentials, '--wait', '--output-format', 'json'],
+    {encoding: 'utf8'},
+  );
+  const {id, status} = parseNotaryResult(submit.stdout ?? '');
+  if (status !== 'Accepted') {
+    const log = id
+      ? spawnSync('xcrun', ['notarytool', 'log', id, ...credentials], {encoding: 'utf8'}).stdout
+      : '';
+    throw new Error(
+      `notarization ${status === 'unknown' ? 'failed' : `came back ${status}`}:\n` +
+        `${(submit.stderr || submit.stdout || submit.error?.message || '').trim()}${log ? `\n${log.trim()}` : ''}`,
+    );
+  }
+  run('xcrun', ['stapler', 'staple', appDir]);
+  zipApp();
+  run('spctl', ['--assess', '--type', 'execute', appDir]);
+  return zip;
 }

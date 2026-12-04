@@ -1795,3 +1795,47 @@ test('a release looks for the optimized host before a development one', () => {
   assert.ok(!desktop.candidates(project, {}, target('macos')).some(entry => entry.includes('build-release')));
   fs.rmSync(project, {recursive: true, force: true});
 });
+
+test('notarization credentials come from a keychain profile, else a whole API key', () => {
+  const {notaryCredentials} = require(path.join(DIST, 'cli/releaseMacos.js'));
+  assert.deepStrictEqual(notaryCredentials({BASALT_NOTARY_PROFILE: 'basalt', BASALT_NOTARY_KEY: 'k.p8'}), [
+    '--keychain-profile',
+    'basalt',
+  ]);
+  assert.deepStrictEqual(
+    notaryCredentials({BASALT_NOTARY_KEY: 'k.p8', BASALT_NOTARY_KEY_ID: 'ABC', BASALT_NOTARY_ISSUER: 'uuid'}),
+    ['--key', 'k.p8', '--key-id', 'ABC', '--issuer', 'uuid'],
+  );
+  assert.strictEqual(notaryCredentials({}), null);
+  // Two of the three is a mistake to name, not a reason to say "no credentials".
+  assert.throws(() => notaryCredentials({BASALT_NOTARY_KEY: 'k.p8', BASALT_NOTARY_KEY_ID: 'ABC'}), /all three/);
+});
+
+test("notarytool's verdict is read from its JSON, and garbage is not mistaken for one", () => {
+  const {parseNotaryResult} = require(path.join(DIST, 'cli/releaseMacos.js'));
+  assert.deepStrictEqual(
+    parseNotaryResult('{"id":"2f6a","status":"Invalid","message":"Processing complete"}'),
+    {id: '2f6a', status: 'Invalid'},
+  );
+  assert.deepStrictEqual(parseNotaryResult('{"id":"9b1c","status":"Accepted"}'), {id: '9b1c', status: 'Accepted'});
+  assert.deepStrictEqual(parseNotaryResult('Error: HTTP status code: 401'), {id: null, status: 'unknown'});
+});
+
+test('--notarize refuses an ad hoc signature or missing credentials before building anything', async () => {
+  const saved = {...process.env};
+  for (const name of ['BASALT_SIGN_IDENTITY', 'BASALT_NOTARY_PROFILE', 'BASALT_NOTARY_KEY', 'BASALT_NOTARY_KEY_ID', 'BASALT_NOTARY_ISSUER']) {
+    delete process.env[name];
+  }
+  // A root with nothing in it: reaching the build would fail differently.
+  const context = {root: fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-notarize-'))};
+  try {
+    await assert.rejects(desktop.packageDesktop(context, {notarize: true}, target('macos')), /needs a Developer ID/);
+    await assert.rejects(
+      desktop.packageDesktop(context, {notarize: true, sign: 'Developer ID Application: X'}, target('macos')),
+      /needs credentials/,
+    );
+  } finally {
+    process.env = saved;
+    fs.rmSync(context.root, {recursive: true, force: true});
+  }
+});
