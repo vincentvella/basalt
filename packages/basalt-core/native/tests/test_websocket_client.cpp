@@ -199,9 +199,18 @@ class Server {
   }
   ~Server() {
     stopping_ = true;
+    // Closing the acceptor from this thread doesn't interrupt a blocking
+    // accept() on Linux (it does on macOS), so wake it with a connection of
+    // our own; the loop sees stopping_ and returns.
+    {
+      net::io_context ctx;
+      net::ip::tcp::socket wake(ctx);
+      boost::system::error_code ignored;
+      wake.connect(acceptor_.local_endpoint(), ignored);
+    }
+    thread_.join();
     boost::system::error_code ignored;
     acceptor_.close(ignored);
-    thread_.join();
   }
   std::string url() const {
     return "ws://127.0.0.1:" + std::to_string(acceptor_.local_endpoint().port()) + "/";
@@ -213,7 +222,7 @@ class Server {
       net::ip::tcp::socket socket(ctx_);
       boost::system::error_code ec;
       acceptor_.accept(socket, ec);
-      if (ec) {
+      if (ec || stopping_) {
         return;
       }
       try {
