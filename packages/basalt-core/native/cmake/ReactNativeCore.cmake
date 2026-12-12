@@ -529,10 +529,13 @@ target_sources(rn_core INTERFACE $<TARGET_OBJECTS:rn_jsidynamic>)
 # websocket client and therefore no packager connection: no Fast Refresh, and no
 # websockets for the app either. Not a gap this build can paper over, so it is
 # reported and the target skipped.
-# What compiles is core/WebSocketClient.cpp, a copy of that file with one fix
-# (a failed read reports the socket closed; upstream drops it, so JS never sees
-# `onclose` when the server goes away). Upstream's file still decides whether
-# the header the copy implements is there.
+# What compiles is core/WebSocketClient.cpp, a copy of that file with two fixes:
+# a failed read reports the socket closed (upstream drops it, so JS never sees
+# `onclose` when the server goes away), and every client shares one io_context
+# and I/O thread, releasing a finished connection's socket at once (upstream's
+# per-client io_context and thread leaked for every socket that failed or that
+# the server closed, until a long-running app ran out of descriptors).
+# Upstream's file still decides whether the header the copy implements is there.
 set(RN_WEBSOCKET_SRC ${REACT_CXX_PLATFORM_DIR}/react/http/platform/cxx/WebSocketClient.cpp)
 if(EXISTS ${RN_WEBSOCKET_SRC})
   add_library(rn_websocket OBJECT ${CMAKE_CURRENT_LIST_DIR}/../core/WebSocketClient.cpp)

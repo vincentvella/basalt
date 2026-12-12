@@ -99,6 +99,7 @@ set(BASALT_CORE_TESTS
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_window_limits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_appearance.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blobs.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_websocket_client.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_controls.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_devbundle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gestures.cpp

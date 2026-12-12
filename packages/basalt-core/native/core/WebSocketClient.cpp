@@ -1,10 +1,24 @@
 // React Native's boost::beast websocket client
 // (ReactCxxPlatform/react/http/platform/cxx/WebSocketClient.cpp, upstream
-// 92cd588a5c4), compiled in its place with one change: a read that fails
-// reports the socket closed. Upstream logs the error and returns, so a server
-// that goes away (killed, restarted) never reaches JS as `onclose`, and an app
-// waiting on that to reconnect waits forever. Everything else is upstream's;
-// diff against that file before changing it. See cmake/ReactNativeCore.cmake.
+// 92cd588a5c4), compiled in its place with two changes:
+//
+// 1. A read that fails reports the socket closed. Upstream logs the error and
+//    returns, so a server that goes away (killed, restarted) never reaches JS
+//    as `onclose`, and an app waiting on that to reconnect waits forever.
+//
+// 2. Every client shares one io_context and one I/O thread, and a connection
+//    that ends closes its socket at once. Upstream gives each client its own
+//    io_context (a kqueue or epoll descriptor) and thread, released only by
+//    close(). WebSocketModule calls close() only when JS does, and JS skips it
+//    for a socket that is already closed -- one that failed to connect or that
+//    the server hung up on -- so those clients live as long as the app, each
+//    holding a thread and descriptors. Launchbay's app held 62 after ten days
+//    of job logs and daemon restarts, until creating the next io_context
+//    failed inside the noexcept constructor and aborted the app. Now a client
+//    that has finished holds nothing but its own small object.
+//
+// Everything else is upstream's; diff against that file before changing it.
+// See cmake/ReactNativeCore.cmake and tests/test_websocket_client.cpp.
 //
 // Upstream licence follows.
 
@@ -30,6 +44,28 @@
 
 namespace facebook::react {
 
+namespace {
+
+// The io_context and thread every client runs on. Made on first use and never
+// destroyed: the thread runs for the rest of the process, so tearing it down
+// in a static destructor could only race the exit.
+boost::asio::io_context& sharedIoContext() {
+  static auto* context = [] {
+    auto* ctx = new boost::asio::io_context();
+    // Keeps run() going while no client has work.
+    new boost::asio::executor_work_guard<boost::asio::io_context::executor_type>(
+        ctx->get_executor());
+    std::thread([ctx] {
+      folly::setThreadName("WebSocket");
+      ctx->run();
+    }).detach();
+    return ctx;
+  }();
+  return *context;
+}
+
+} // namespace
+
 struct WebSocketClient::Impl final : public std::enable_shared_from_this<Impl> {
   void onResolveCompleted(
       boost::system::error_code ec,
@@ -49,20 +85,24 @@ struct WebSocketClient::Impl final : public std::enable_shared_from_this<Impl> {
   // read gets there first.
   void reportClosed(const std::string& reason);
 
+  // Closes the TCP socket, giving its descriptor back. For a connection that
+  // has ended: one that failed, or one the server closed.
+  void releaseSocket();
+
   // Callbacks and Uri
   OnConnectCallback onConnectCallback_;
   OnClosedCallback onClosedCallback_;
   OnMessageCallback onMessageCallback_;
   std::optional<folly::Uri> uri_;
 
-  // Boost Beast WebSocket Client
-  boost::asio::io_context ioContext_;
-  boost::asio::ip::tcp::resolver resolver_{ioContext_};
+  // Boost Beast WebSocket Client, on the shared io_context. Handlers hold a
+  // strong reference, so an Impl outlives every operation it started.
+  boost::asio::ip::tcp::resolver resolver_{sharedIoContext()};
   boost::beast::multi_buffer buffer_;
   folly::Synchronized<
       boost::beast::websocket::stream<boost::asio::ip::tcp::socket>>
       ws_{boost::beast::websocket::stream<boost::asio::ip::tcp::socket>{
-          ioContext_}};
+          sharedIoContext()}};
 
   // Input and Output handling
   std::mutex mutexOut_;
@@ -93,7 +133,7 @@ void WebSocketClient::setOnMessageCallback(
 void WebSocketClient::connect(
     const std::string& url,
     OnConnectCallback&& callback) {
-  if (thread_) {
+  if (impl_->uri_) {
     react_native_assert(false && "WebSocketClient::connect() called twice");
     return;
   }
@@ -105,40 +145,30 @@ void WebSocketClient::connect(
   impl_->resolver_.async_resolve(
       impl_->uri_->hostname(),
       std::to_string(impl_->uri_->port()),
-      [weakImpl = std::weak_ptr(impl_)](
+      [impl = impl_](
           boost::system::error_code ec,
           const boost::asio::ip::tcp::resolver::results_type& results) {
-        if (auto impl = weakImpl.lock()) {
-          impl->onResolveCompleted(ec, results);
-        }
-      });
-
-  // Start the I/O thread
-  static int32_t s_threadId = 0;
-  thread_ = std::make_unique<std::thread>(
-      [weakImpl = std::weak_ptr(impl_), tid = s_threadId++]() {
-        folly::setThreadName("WebSocket" + std::to_string(tid));
-        if (auto impl = weakImpl.lock()) {
-          impl->ioContext_.run();
-        }
+        impl->onResolveCompleted(ec, results);
       });
 }
 
 void WebSocketClient::close(const std::string& reason) {
-  if (!impl_->isClosing_.exchange(true)) {
-    impl_->reportClosed(reason);
-    auto ws = impl_->ws_.wlock();
-    if (ws->is_open()) {
-      ws->async_close(
-          boost::beast::websocket::close_reason(reason), [](auto&&) {});
-    } else {
-      ws->next_layer().close();
-    }
-    if (thread_) {
-      thread_->join();
-    }
+  if (impl_->isClosing_.exchange(true)) {
+    return;
   }
-  thread_ = nullptr;
+  impl_->reportClosed(reason);
+  impl_->resolver_.cancel();
+  auto ws = impl_->ws_.wlock();
+  if (ws->is_open()) {
+    // The handler keeps the Impl alive until the closing handshake is done,
+    // then gives the descriptor back.
+    ws->async_close(
+        boost::beast::websocket::close_reason(reason),
+        [impl = impl_](auto&&) { impl->releaseSocket(); });
+  } else {
+    boost::system::error_code ignored;
+    ws->next_layer().close(ignored);
+  }
 }
 
 void WebSocketClient::send(const std::string& message) {
@@ -153,9 +183,8 @@ void WebSocketClient::ping() {
   auto ws = impl_->ws_.wlock();
   // Send a ping message
   ws->async_ping(
-      {}, [weakImpl = std::weak_ptr(impl_)](boost::beast::error_code ec) {
-        auto impl = weakImpl.lock();
-        if (!impl || impl->isClosing_) {
+      {}, [impl = impl_](boost::beast::error_code ec) {
+        if (impl->isClosing_) {
           return;
         }
         if (ec) {
@@ -173,6 +202,9 @@ void WebSocketClient::Impl::onResolveCompleted(
     onConnectCallback(false, "Failed to resolve host");
     return;
   }
+  if (isClosing_) {
+    return;
+  }
 
   auto ws = ws_.wlock();
   // Make the connection on the IP address we get from a lookup
@@ -180,11 +212,9 @@ void WebSocketClient::Impl::onResolveCompleted(
       ws->next_layer(),
       results.begin(),
       results.end(),
-      [weakImpl = weak_from_this()](
+      [self = shared_from_this()](
           boost::system::error_code ec, const auto& /*ep*/) {
-        if (auto impl = weakImpl.lock()) {
-          impl->onConnectionCompleted(ec);
-        }
+        self->onConnectionCompleted(ec);
       });
 }
 
@@ -192,6 +222,7 @@ void WebSocketClient::Impl::onConnectionCompleted(
     boost::system::error_code ec) {
   if (ec) {
     // TODO: Handle retry logic here
+    releaseSocket();
     onConnectCallback(false, "Failed to connect");
     return;
   }
@@ -216,16 +247,15 @@ void WebSocketClient::Impl::onConnectionCompleted(
       uri_->host() +
           (uri_->port() == 0 ? "" : ":" + std::to_string(uri_->port())),
       resourceName,
-      [weakImpl = weak_from_this()](boost::system::error_code ec) {
-        if (auto impl = weakImpl.lock()) {
-          impl->onHandshakeCompleted(ec);
-        }
+      [self = shared_from_this()](boost::system::error_code ec) {
+        self->onHandshakeCompleted(ec);
       });
 }
 
 void WebSocketClient::Impl::onHandshakeCompleted(boost::system::error_code ec) {
   if (ec) {
     // TODO: Handle retry logic here
+    releaseSocket();
     onConnectCallback(false, "Failed to handshake");
     return;
   }
@@ -247,15 +277,15 @@ void WebSocketClient::Impl::listen() {
   auto ws = ws_.wlock();
   ws->async_read(
       buffer_,
-      [weakImpl = weak_from_this()](
+      [impl = shared_from_this()](
           boost::beast::error_code ec, std::size_t bytes_transferred) {
-        auto impl = weakImpl.lock();
-        if (!impl || impl->isClosing_) {
+        if (impl->isClosing_) {
           return;
         }
         if (ec) {
-          // Not isClosing_: close() still has to run later to join the I/O
-          // thread, or destroying the client aborts on a joinable std::thread.
+          // The server closed or went away. JS may never call close() on a
+          // socket it already sees closed, so give the descriptor back now.
+          impl->releaseSocket();
           impl->reportClosed(ec.message());
           return;
         }
@@ -291,13 +321,9 @@ void WebSocketClient::Impl::write() {
   auto ws = ws_.wlock();
   ws->async_write(
       boost::beast::net::buffer(*message),
-      [message, weakImpl = weak_from_this()](
+      [message, impl = shared_from_this()](
           boost::beast::error_code ec,
           std::size_t /*bytes_transferred*/) mutable {
-        auto impl = weakImpl.lock();
-        if (!impl) {
-          return;
-        }
         impl->isWriting_ = false;
         if (impl->isClosing_) {
           return;
@@ -315,6 +341,11 @@ void WebSocketClient::Impl::onConnectCallback(
   if (onConnectCallback_) {
     onConnectCallback_(connected, error);
   }
+}
+
+void WebSocketClient::Impl::releaseSocket() {
+  boost::system::error_code ignored;
+  ws_.wlock()->next_layer().close(ignored);
 }
 
 void WebSocketClient::Impl::reportClosed(const std::string& reason) {
