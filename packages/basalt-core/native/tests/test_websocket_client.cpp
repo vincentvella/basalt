@@ -99,6 +99,7 @@ TEST(websocket_reports_closed_once_when_the_server_goes_away) {
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
