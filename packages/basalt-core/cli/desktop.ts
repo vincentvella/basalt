@@ -1540,18 +1540,8 @@ export async function packageDesktop(
   if (target.platform !== 'macos') {
     throw new Error(`packaging for ${target.label ?? target.platform} is not written yet; only macOS is`);
   }
-  const identity = options.sign ?? process.env.BASALT_SIGN_IDENTITY;
   // Checked before the build rather than after it: the build takes minutes.
-  const credentials = options.notarize ? notaryCredentials(process.env) : null;
-  if (options.notarize && (!identity || identity === '-')) {
-    throw new Error('--notarize needs a Developer ID signature: pass --sign, or set BASALT_SIGN_IDENTITY');
-  }
-  if (options.notarize && !credentials) {
-    throw new Error(
-      '--notarize needs credentials: BASALT_NOTARY_PROFILE (a profile from `xcrun notarytool store-credentials`), ' +
-        'or BASALT_NOTARY_KEY, BASALT_NOTARY_KEY_ID and BASALT_NOTARY_ISSUER (an App Store Connect API key)',
-    );
-  }
+  const {identity, credentials} = signingPlan(options);
   const projectRoot = context.root;
   const hostBinary = options.build
     ? buildHost(context, options, target, {optimized: true})
@@ -1603,6 +1593,106 @@ export async function packageDesktop(
   }
   console.log(`==> ${path.relative(projectRoot, appDir)}`);
   return appDir;
+}
+
+/**
+ * The identity to sign with and, for `--notarize`, the notary credentials, refused up front when
+ * notarizing can't work: an ad hoc signature, or no credentials in the environment.
+ */
+function signingPlan(options: {sign?: string; notarize?: boolean}): {
+  identity: string | undefined;
+  credentials: string[] | null;
+} {
+  const identity = options.sign ?? process.env.BASALT_SIGN_IDENTITY;
+  const credentials = options.notarize ? notaryCredentials(process.env) : null;
+  if (options.notarize && (!identity || identity === '-')) {
+    throw new Error('--notarize needs a Developer ID signature: pass --sign, or set BASALT_SIGN_IDENTITY');
+  }
+  if (options.notarize && !credentials) {
+    throw new Error(
+      '--notarize needs credentials: BASALT_NOTARY_PROFILE (a profile from `xcrun notarytool store-credentials`), ' +
+        'or BASALT_NOTARY_KEY, BASALT_NOTARY_KEY_ID and BASALT_NOTARY_ISSUER (an App Store Connect API key)',
+    );
+  }
+  return {identity, credentials};
+}
+
+export type SignOptions = {
+  /** `--sign`: a codesigning identity; else BASALT_SIGN_IDENTITY. `-` signs ad hoc. */
+  sign?: string;
+  /** `--notarize`: send the signed app to Apple's notary service and staple the ticket. */
+  notarize?: boolean;
+  /** `--entitlements`: a plist to sign into the executables; else app.json's, when run in the app. */
+  entitlements?: string;
+};
+
+/**
+ * `sign-macos`: signs, and with `--notarize` notarizes and staples, an `.app` that was built
+ * somewhere else -- a CI machine with no signing identity, an Intel runner for an Intel build --
+ * the same way `package-macos --sign --notarize` does its own. Signing doesn't care which CPU the
+ * code is for, so one Mac with the identity signs every architecture's build. Returns the zip to
+ * hand out when notarized, else the app.
+ */
+export function signDesktopApp(
+  context: CliContext,
+  appArg: string | undefined,
+  options: SignOptions,
+  target: Target,
+): string {
+  if (target.platform !== 'macos') {
+    throw new Error(`signing for ${target.label ?? target.platform} is not written yet; only macOS is`);
+  }
+  if (!appArg) {
+    throw new Error('name the app to sign: sign-macos path/to/Your App.app');
+  }
+  const appDir = path.resolve(context.root, appArg);
+  if (!appDir.endsWith('.app') || !fs.existsSync(path.join(appDir, 'Contents', 'Info.plist'))) {
+    throw new Error(`${appDir} is not an app bundle (no Contents/Info.plist)`);
+  }
+  const {identity, credentials} = signingPlan(options);
+  if (!identity) {
+    throw new Error('sign-macos needs an identity: pass --sign (or `--sign -` for ad hoc), or set BASALT_SIGN_IDENTITY');
+  }
+  // app.json's entitlements when this runs in the app's project, as package-macos signs with.
+  let entitlements = options.entitlements && path.resolve(context.root, options.entitlements);
+  if (!entitlements) {
+    try {
+      const config = readAppConfig(context.root);
+      entitlements = config.entitlements && path.resolve(context.root, config.entitlements);
+    } catch {
+      // Not in a Basalt project: no entitlements, as for an app that declares none.
+    }
+  }
+  signApp(appDir, {identity, entitlements});
+  console.log(`==> signed ${path.basename(appDir)} ${identity === '-' ? 'ad hoc' : `as ${identity}`}`);
+  if (credentials) {
+    console.log('==> notarizing (Apple usually answers within a few minutes)');
+    const zip = notarizeApp(appDir, credentials);
+    console.log(`==> notarized and stapled; ${zip} is the one to hand out`);
+    return zip;
+  }
+  return appDir;
+}
+
+/** The `sign-<platform>` command object: signs and notarizes an app built elsewhere. */
+export function makeSignCommand(target: Target) {
+  return {
+    name: `${target.command.replace(/^run-/, 'sign-')} <app>`,
+    description: `signs, and with --notarize notarizes, a ${target.label} app built elsewhere (a CI build, another architecture's)`,
+    func: async (argv: string[], context: CliContext, options: SignOptions): Promise<void> => {
+      try {
+        signDesktopApp(context, argv[0], options, target);
+      } catch (error) {
+        console.error(`\nerror: ${(error as Error).message}\n`);
+        process.exitCode = 1;
+      }
+    },
+    options: [
+      {name: '--sign <identity>', description: 'codesigning identity; else BASALT_SIGN_IDENTITY; `-` for ad hoc'},
+      {name: '--notarize', description: 'notarize and staple the signed app (needs a Developer ID and BASALT_NOTARY_* credentials)'},
+      {name: '--entitlements <path>', description: "entitlements to sign in; else app.json's basalt.entitlements"},
+    ],
+  };
 }
 
 /** The `package-<platform>` command object, beside `run-<platform>`. */

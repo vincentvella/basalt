@@ -189,6 +189,29 @@ higher. A rejection fails the command with notarytool's log, which names each
 file Apple refused and why. Both checks, a real identity and credentials, run
 before the build, so a missing one costs seconds rather than a release build.
 
+### Signing an app built somewhere else
+
+`package-macos` builds for the machine it runs on, and its libraries come from that machine's
+Homebrew, so an Intel copy comes from an Intel Mac, often a CI runner that holds no signing
+identity. `sign-macos` signs, and with `--notarize` notarizes and staples, an app that was built
+elsewhere, the same way `package-macos --sign --notarize` does its own: inside out, with the
+hardened runtime and a secure timestamp, then Apple's notary service. Signing doesn't care which
+CPU the code is for, so one Mac with the identity signs every architecture's build.
+
+```bash
+npx react-native sign-macos "build/release/My App.app" --notarize \
+  --sign "Developer ID Application: Your Name (TEAMID)"
+```
+
+| option | |
+| --- | --- |
+| `--sign <identity>` | the identity; else `BASALT_SIGN_IDENTITY`. `-` signs ad hoc |
+| `--notarize` | notarize and staple; the credentials as above, from the environment |
+| `--entitlements <path>` | a plist to sign into the executables; else `basalt.entitlements` from `app.json`, when run in the app's project |
+
+The zip to hand out lands beside the app, as with `package-macos --notarize`. A missing identity,
+or `--notarize` without credentials or with an ad hoc signature, fails before anything is signed.
+
 <Callout type="idea" title="A release host is built twice over">
 `--build` configures this one with `CMAKE_BUILD_TYPE=Release` into
 `.basalt/build-release/macos`, beside the unoptimised `.basalt/build/macos` a

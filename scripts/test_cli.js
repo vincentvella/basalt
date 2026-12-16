@@ -79,11 +79,11 @@ function target(platform) {
   };
 }
 
-test('every platform package contributes its run command, and macOS a package command too', () => {
+test('every platform package contributes its run command, and macOS package and sign commands too', () => {
   for (const [platform, configPath] of Object.entries(CONFIGS)) {
     const config = require(configPath);
-    // package-macos exists only where packaging is written; see cli/releaseMacos.ts.
-    const expected = platform === 'macos' ? 2 : 1;
+    // package-macos and sign-macos exist only where packaging is written; see cli/releaseMacos.ts.
+    const expected = platform === 'macos' ? 3 : 1;
     assert.equal(config.commands.length, expected, `${platform} should export ${expected} command(s)`);
 
     const command = config.commands[0];
@@ -1768,9 +1768,9 @@ test('basalt.resources cannot write outside the app', () => {
   assert.ok(fs.existsSync(path.join(resourcesDir, 'bin', 'tool')));
 });
 
-test('package-macos is registered beside run-macos', () => {
+test('package-macos and sign-macos are registered beside run-macos', () => {
   const config = require(path.join(REPO, 'packages/basalt-appkit/react-native.config.js'));
-  assert.deepStrictEqual(config.commands.map(c => c.name), ['run-macos', 'package-macos']);
+  assert.deepStrictEqual(config.commands.map(c => c.name), ['run-macos', 'package-macos', 'sign-macos <app>']);
 });
 
 test("an Expo app's macos.bundleIdentifier is the identifier, ahead of the phone's", () => {
@@ -1837,5 +1837,68 @@ test('--notarize refuses an ad hoc signature or missing credentials before build
   } finally {
     process.env = saved;
     fs.rmSync(context.root, {recursive: true, force: true});
+  }
+});
+
+test('sign-macos is `sign-macos <app>`, with --sign, --notarize and --entitlements', () => {
+  const config = require(CONFIGS.macos);
+  const sign = config.commands.find(command => command.name.startsWith('sign-macos'));
+  assert.equal(sign.name, 'sign-macos <app>');
+  assert.deepEqual(
+    sign.options.map(option => option.name),
+    ['--sign <identity>', '--notarize', '--entitlements <path>'],
+  );
+});
+
+test('sign-macos refuses before signing anything: no app, not an app, no identity, notarizing ad hoc or without credentials', () => {
+  const root = scratch();
+  const context = {root};
+  const app = path.join(root, 'Some.app');
+  fs.mkdirSync(path.join(app, 'Contents'), {recursive: true});
+  fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), '<plist/>');
+  const saved = {...process.env};
+  for (const key of ['BASALT_SIGN_IDENTITY', 'BASALT_NOTARY_PROFILE', 'BASALT_NOTARY_KEY', 'BASALT_NOTARY_KEY_ID', 'BASALT_NOTARY_ISSUER']) {
+    delete process.env[key];
+  }
+  try {
+    assert.throws(() => desktop.signDesktopApp(context, undefined, {}, target('macos')), /name the app/);
+    assert.throws(() => desktop.signDesktopApp(context, root, {}, target('macos')), /not an app bundle/);
+    assert.throws(() => desktop.signDesktopApp(context, 'Some.app', {}, target('macos')), /needs an identity/);
+    assert.throws(() => desktop.signDesktopApp(context, 'Some.app', {sign: '-', notarize: true}, target('macos')), /needs a Developer ID/);
+    assert.throws(
+      () => desktop.signDesktopApp(context, 'Some.app', {sign: 'Developer ID Application: X', notarize: true}, target('macos')),
+      /needs credentials/,
+    );
+    assert.throws(() => desktop.signDesktopApp(context, 'Some.app', {sign: '-'}, target('linux')), /only macOS/);
+  } finally {
+    process.env = saved;
+  }
+});
+
+test('sign-macos signs an app built elsewhere, inside out, so codesign verifies it', {skip: process.platform !== 'darwin'}, () => {
+  const root = scratch();
+  const app = path.join(root, 'Built Elsewhere.app');
+  const macos = path.join(app, 'Contents', 'MacOS');
+  const bin = path.join(app, 'Contents', 'Resources', 'bin');
+  fs.mkdirSync(macos, {recursive: true});
+  fs.mkdirSync(bin, {recursive: true});
+  // Two real Mach-O files: the executable, and a tool bundled as a resource (as an app's CLI is).
+  fs.copyFileSync('/usr/bin/true', path.join(macos, 'host'));
+  fs.copyFileSync('/usr/bin/true', path.join(bin, 'tool'));
+  fs.chmodSync(path.join(macos, 'host'), 0o755);
+  fs.chmodSync(path.join(bin, 'tool'), 0o755);
+  fs.writeFileSync(
+    path.join(app, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+      '<key>CFBundleExecutable</key><string>host</string>' +
+      '<key>CFBundleIdentifier</key><string>dev.basalt.signtest</string>' +
+      '<key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
+  );
+  const done = desktop.signDesktopApp({root}, app, {sign: '-'}, target('macos'));
+  assert.equal(done, app);
+  const {spawnSync} = require('node:child_process');
+  for (const file of [app, path.join(bin, 'tool')]) {
+    const verify = spawnSync('codesign', ['--verify', '--strict', file], {encoding: 'utf8'});
+    assert.equal(verify.status, 0, `${file}: ${verify.stderr}`);
   }
 });
