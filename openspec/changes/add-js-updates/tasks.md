@@ -2,7 +2,7 @@
 
 ## 1. Verifying a signature in core
 
-- [ ] 1.1 Vendor Monocypher's Ed25519 check (`crypto_ed25519_check`, with its
+- [x] 1.1 Vendor Monocypher's Ed25519 check (`crypto_ed25519_check`, with its
       SHA-512) under `native/vendor/monocypher/`, with its licence. Not
       `native/third_party/`, which is where bootstrap puts downloaded
       dependencies. Done when `basalt_core` builds with it on the three hosts'
