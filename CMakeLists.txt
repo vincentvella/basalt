@@ -63,6 +63,7 @@ if(NOT DEFINED BASALT_PACKAGES)
   set(BASALT_PACKAGES
     ${CMAKE_CURRENT_SOURCE_DIR}/packages/basalt-notifications
     ${CMAKE_CURRENT_SOURCE_DIR}/packages/basalt-subprocess
+    ${CMAKE_CURRENT_SOURCE_DIR}/packages/basalt-updates
     # Contributes nothing unless the app installed Skia, which this repository
     # has not: see its CMakeLists for how it is found and why absent is not an
     # error.

@@ -1,0 +1,45 @@
+{
+  "name": "basalt-updates",
+  "version": "0.2.16",
+  "private": true,
+  "description": "JavaScript updates for a packaged Basalt app: check for, download and stage a newer signed bundle, which runs at the next launch. macOS today; Linux and Windows refuse until they have a packaged release.",
+  "keywords": [
+    "react-native",
+    "updates",
+    "ota",
+    "desktop",
+    "basalt"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vincentvella/basalt.git",
+    "directory": "packages/basalt-updates"
+  },
+  "homepage": "https://basaltjs.dev",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./package.json": "./package.json"
+  },
+  "basalt": {
+    "native": "native/CMakeLists.txt"
+  },
+  "files": [
+    "dist",
+    "native",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "../../scripts/build_ts.sh",
+    "prepack": "../../scripts/build_ts.sh"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": "*"
+  },
+  "dependencies": {
+    "basalt-core": "0.2.16"
+  }
+}

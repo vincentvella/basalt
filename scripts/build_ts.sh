@@ -146,6 +146,7 @@ cat > "$PATHS_FILE" <<JSON
       "basalt-core": ["$(to_json_path "$REPO_ROOT")/packages/basalt-core/dist/src/index.d.ts"],
       "basalt-core/*": ["$(to_json_path "$REPO_ROOT")/packages/basalt-core/*"],
       "basalt-subprocess": ["$(to_json_path "$REPO_ROOT")/packages/basalt-subprocess/dist/index.d.ts"],
+      "basalt-updates": ["$(to_json_path "$REPO_ROOT")/packages/basalt-updates/dist/index.d.ts"],
       "basalt-navigation": ["$(to_json_path "$REPO_ROOT")/packages/basalt-navigation/dist/index.d.ts"]
     },
     "typeRoots": ["$(to_json_path "$RN_DIR")/node_modules/@types"],
@@ -157,6 +158,7 @@ JSON
 PACKAGES=(
   "$REPO_ROOT/packages/basalt-core"
   "$REPO_ROOT/packages/basalt-subprocess"
+  "$REPO_ROOT/packages/basalt-updates"
   "$REPO_ROOT/packages/basalt-navigation"
 )
 

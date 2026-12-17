@@ -8974,6 +8974,137 @@ def test_js_update(bundle: Path) -> None:
             raise Failure("the abandoned update wasn't remembered")
 
 
+class _UpdateServer:
+    """Serves a directory over HTTP on a free port, quietly: an update host."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def __enter__(self) -> "_UpdateServer":
+        directory = str(self.directory)
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *arguments, **keywords):
+                super().__init__(*arguments, directory=directory, **keywords)
+
+            def log_message(self, *arguments) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+def test_js_update_fetch(bundle: Path) -> None:
+    """basalt-updates checks for, downloads and stages an update, refuses one
+    that doesn't arrive whole, and says nothing is newer when nothing is -- and on
+    a desktop with no packaged release, says that instead of downloading.
+
+    macOS: a packaged host launched with no arguments, its update address a
+    local server. The app (e2e/jsupdatefetch.tsx) checks and fetches at launch
+    and prints what it was told; the staged update is then run by a relaunch,
+    which is the whole loop. Linux and Windows: the same app run as a
+    development run, which must refuse.
+    """
+    app_text = bundle_app(bundle.parent, "jsupdatefetch").read_text(encoding="utf-8")
+    marker = "version: shipped"
+    if marker not in app_text:
+        raise Failure("the jsupdatefetch bundle doesn't carry its marker; was VERSION renamed?")
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        home = root / "home"
+        home.mkdir()
+
+        def run(command: list[str]) -> str:
+            dump = root / "tree.txt"
+            dump.unlink(missing_ok=True)
+            env = dict(os.environ)
+            env.update({"HOME": str(home), "BASALT_DUMP_TREE": str(dump), "BASALT_QUIT_AFTER_MS": "6000"})
+            for name in ("BASALT_TEST_TAP", "BASALT_TEST_TYPE"):
+                env.pop(name, None)
+            result = run_host_process(command, cwd=root, env=env, capture_output=True, text=True, timeout=120)
+            _remember_output(result.stderr)
+            check_output(result.stderr, result.returncode)
+            if not dump.exists():
+                raise Failure("host wrote no widget tree")
+            return dump.read_text(encoding="utf-8")
+
+        if PLATFORM != "macos":
+            app = root / "jsupdatefetch.jsbundle.js"
+            app.write_text(app_text, encoding="utf-8")
+            tree = run([str(HOST), str(app), "BasaltJsUpdateFetch"])
+            expect_contains(tree, "error: JavaScript updates need a packaged release",
+                            f"{PLATFORM} has no packaged release, so the check must say so")
+            if any(home.rglob("next*")):
+                raise Failure("something was staged on a desktop that refuses updates")
+            return
+
+        runtime = "runtime-e2e"
+        update_text = app_text.replace(marker, "version: updated")
+        launch = packaged_host(bundle.parent, root / "app")
+        resources = launch.parent.parent / "Resources"
+        identifier = "dev.basalt.e2e.jsupdatefetch"
+        updates = home / "Library" / "Application Support" / identifier / "updates"
+        served = root / "served"
+        served.mkdir()
+
+        def package(packaged_at: int, public_key: str, url: str) -> None:
+            (resources / "main.jsbundle.js").write_text(app_text, encoding="utf-8")
+            (resources / "app.identity.json").write_text(json.dumps({
+                "name": "JS update fetch", "identifier": identifier, "version": "1.0.0",
+                "module": "BasaltJsUpdateFetch", "runtime": runtime, "packagedAt": packaged_at,
+                "updates": {"url": url, "publicKey": public_key},
+            }), encoding="utf-8")
+
+        def publish(body: bytes) -> str:
+            manifest, public_key = _signed_update(update_text, runtime, "e2e-2")
+            (served / f"macos-{runtime}.json").write_text(manifest, encoding="utf-8")
+            (served / "main.jsbundle.js").write_bytes(body)
+            return public_key
+
+        with _UpdateServer(served) as server:
+            full = update_text.encode("utf-8")
+
+            # Newer: checked, downloaded, verified and staged...
+            key = publish(full)
+            package(int(time.time() * 1000) - 60_000, key, server.url)
+            tree = run([str(launch)])
+            expect_contains(tree, "fetch: staged e2e-2", "a newer update should be staged")
+            if not (updates / "next" / "update.json").exists():
+                raise Failure("the update was reported staged but next/ has no manifest")
+
+            # ...and the next launch runs it, and finds nothing newer.
+            tree = run([str(launch)])
+            expect_contains(tree, "version: updated", "the staged update should run at the next launch")
+            expect_contains(tree, "check: up to date", "the running update is the newest")
+
+            # Nothing newer than the app itself: nothing downloaded.
+            shutil.rmtree(updates, ignore_errors=True)
+            key = publish(full)
+            package(int(time.time() * 1000) + 60_000, key, server.url)
+            tree = run([str(launch)])
+            expect_contains(tree, "check: up to date", "an update older than the app isn't offered")
+            if (updates / "next").exists():
+                raise Failure("an update older than the app was staged")
+
+            # A short body: refused, with the file named, and nothing staged.
+            shutil.rmtree(updates, ignore_errors=True)
+            key = publish(full[:-10])
+            package(int(time.time() * 1000) - 60_000, key, server.url)
+            tree = run([str(launch)])
+            expect_contains(tree, "error: main.jsbundle.js: got", "a short download must be refused by name")
+            if (updates / "next").exists():
+                raise Failure("a short download was staged")
+
+
 def test_quit_request(bundle: Path) -> None:
     """Being asked before the *application* quits, and refusing.
 
@@ -9378,6 +9509,8 @@ SCENARIOS = [
     ("an application can refuse to quit, and then agree", test_quit_request),
     ("a packaged app runs a signed JS update, and its own bundle when one fails",
      test_js_update),
+    ("basalt-updates fetches and stages an update, or says why not",
+     test_js_update_fetch),
     ("DevTools' overlay draws a highlight, and a trace update takes itself down",
      test_debugging_overlay),
     ("the developer menu reloads, and shows the element inspector", test_dev_menu),

@@ -75,7 +75,7 @@
       (`packages/basalt-updates`, `native/CMakeLists.txt`, portable C++ only).
       Done when an app with it installed builds on the three hosts, and core
       still builds without it.
-- [ ] 4.2 Native module: write a staged file into `next.partial/`, verify the
+- [x] 4.2 Native module: write a staged file into `next.partial/`, verify the
       whole set with core's verifier, and rename to `next/` only on success.
       It reports what failed. Done when its unit test stages a good set, and
       refuses a set with one wrong byte, leaving no `next/`.
