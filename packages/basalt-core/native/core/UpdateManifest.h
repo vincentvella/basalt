@@ -21,6 +21,9 @@
 
 namespace basalt::updates {
 
+// What a staged update's manifest is called, beside its bundle.
+inline constexpr const char *kManifestFileName = "update.json";
+
 struct ManifestFile {
   // Where it goes in the update's directory, `/`-separated and relative:
   // `main.jsbundle.js`, `assets/logo.png`.

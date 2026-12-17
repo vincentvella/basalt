@@ -62,6 +62,12 @@ export type AppConfig = {
   resources: Record<string, string>;
   /** app.json `basalt.entitlements`: a plist signed into every executable on release. */
   entitlements?: string;
+  /**
+   * app.json `basalt.updates`: where the app looks for JavaScript updates and
+   * the Ed25519 public key they're signed with. Half of it is an error, raised
+   * when the app is packaged (see updatesFor).
+   */
+  updates?: {url?: unknown; publicKey?: unknown};
 };
 
 export type PackageRequest = {
@@ -75,6 +81,8 @@ export type PackageRequest = {
    * no command line to carry it -- a packaged app opened from Finder.
    */
   module?: string;
+  /** The runtime fingerprint of the host's native code; see runtimeFingerprint in desktop.ts. */
+  runtime?: string;
 };
 
 /**
@@ -115,6 +123,7 @@ type Manifest = {
     icon?: string;
     resources?: Record<string, string>;
     entitlements?: string;
+    updates?: {url?: unknown; publicKey?: unknown};
   };
   expo?: Record<string, unknown>;
   [key: string]: unknown;
@@ -210,7 +219,36 @@ export function readAppConfig(projectRoot: string): AppConfig {
     icon: typeof icon === 'string' ? icon : undefined,
     resources: appJson.basalt?.resources ?? {},
     entitlements: appJson.basalt?.entitlements,
+    updates: appJson.basalt?.updates,
   };
+}
+
+/**
+ * The app's JavaScript-update opt-in, checked: both an address and a public
+ * key, or neither. Half of one is refused rather than ignored, because an app
+ * that set an address believes it gets updates, and one with an address and no
+ * key to check against would be a way to run unchecked code.
+ */
+export function updatesFor(config: AppConfig): {url: string; publicKey: string} | null {
+  const {url, publicKey} = config.updates ?? {};
+  if (url == null && publicKey == null) {
+    return null;
+  }
+  if (url == null || publicKey == null) {
+    throw new Error(
+      `app.json's basalt.updates has ${url == null ? 'a publicKey but no url' : 'a url but no publicKey'}: ` +
+        'JavaScript updates need both (react-native update-keys makes the key)',
+    );
+  }
+  if (typeof url !== 'string' || !/^https?:\/\/[^/]/.test(url)) {
+    throw new Error(`app.json's basalt.updates.url must be an http(s) address, not ${JSON.stringify(url)}`);
+  }
+  if (typeof publicKey !== 'string' || Buffer.from(publicKey, 'base64').length !== 32) {
+    throw new Error(
+      "app.json's basalt.updates.publicKey must be an Ed25519 public key: the base64 of 32 bytes, as react-native update-keys prints it",
+    );
+  }
+  return {url: url.replace(/\/+$/, ''), publicKey};
 }
 
 /** XML text, escaped. A plist is XML and an app called `Ben & Co` is legal. */
@@ -457,10 +495,12 @@ export function writeIdentity(
   bundlePath: string | undefined,
   config: AppConfig,
   module?: string,
+  runtime?: string,
 ): string | null {
   if (bundlePath == null) {
     return null;
   }
+  const updates = updatesFor(config);
   const destination = path.join(path.dirname(bundlePath), 'app.identity.json');
   fs.mkdirSync(path.dirname(destination), {recursive: true});
   fs.writeFileSync(
@@ -472,6 +512,9 @@ export function writeIdentity(
         schemes: config.schemes,
         version: config.version,
         ...(module == null ? {} : {module}),
+        ...(runtime == null ? {} : {runtime}),
+        packagedAt: Date.now(),
+        ...(updates == null ? {} : {updates}),
       },
       null,
       2,
@@ -487,10 +530,11 @@ export function packageApp({
   projectRoot,
   bundlePath,
   module,
+  runtime,
 }: PackageRequest): PackageResult {
   const config = readAppConfig(projectRoot);
   fs.mkdirSync(outputDir, {recursive: true});
-  const identityPath = writeIdentity(bundlePath, config, module);
+  const identityPath = writeIdentity(bundlePath, config, module, runtime);
 
   if (platform === 'macos') {
     return {config, identityPath, ...packageMacos(hostBinary, outputDir, config, projectRoot)};

@@ -25,20 +25,20 @@
 
 ## 2. The runtime fingerprint and opting in (packaging)
 
-- [ ] 2.1 `runtimeFingerprint(projectRoot, desktop)` in `cli/`: SHA-256 over
+- [x] 2.1 `runtimeFingerprint(projectRoot, desktop)` in `cli/`: SHA-256 over
       the desktop, the exact versions of `basalt-core`, the host package and
       each capability package, and the contents of `modules/*/native/**`.
       Done when `scripts/test_cli.js` covers:
       - a JavaScript edit leaves it unchanged;
       - a capability package or local module changes it;
       - the same inputs on another CPU give the same value.
-- [ ] 2.2 `packageApp.ts` writes these into `app.identity.json`: `runtime`,
+- [x] 2.2 `packageApp.ts` writes these into `app.identity.json`: `runtime`,
       `packagedAt`, and, when `basalt.updates` declares both, `updates.url`
       and `updates.publicKey`. Done when `scripts/test_cli.js` covers:
       - an app with both declared has them;
       - an app with neither has no `updates`;
       - an app with one declared stops packaging and says which is missing.
-- [ ] 2.3 `readAppIdentity` reads the identity from the resources even when the
+- [x] 2.3 `readAppIdentity` reads the identity from the resources even when the
       bundle comes from somewhere else. Done when
       `tests/test_app_identity.cpp` covers a bundle path outside the resources.
 

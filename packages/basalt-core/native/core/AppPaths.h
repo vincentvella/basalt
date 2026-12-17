@@ -41,6 +41,11 @@ std::string applicationResourcePath();
 // way Finder and the Dock launch an application.
 std::string packagedBundlePath();
 
+// The bundle the app shipped with, in its resources, or empty when there is
+// none. Unlike packagedBundlePath() this never names a JavaScript update: it is
+// what an update is checked against, and where the app's identity lives.
+std::string shippedBundlePath();
+
 // Where the application may keep what it writes, created if it is not there,
 // or empty when there is nowhere to put it.
 //

@@ -19,6 +19,7 @@
 
 import type {ChildProcess} from 'node:child_process';
 import {spawn, spawnSync} from 'node:child_process';
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -27,6 +28,7 @@ import {packageApp, readAppConfig} from './packageApp';
 import type {PackagePlatform} from './packageApp';
 import {copyResources, embedLibraries, notarizeApp, notaryCredentials, signApp} from './releaseMacos';
 import {isPortTaken, startMetro} from './metro';
+import {HOST_PACKAGES} from './init';
 
 const DEFAULT_PORT = 8081;
 
@@ -578,6 +580,86 @@ export function localNativeModules(projectRoot: string): string[] {
     }
   }
   return found;
+}
+
+/**
+ * A fingerprint of the native code a host is built from, for `platform`.
+ *
+ * A JavaScript update runs only on the runtime it was built for, so this has to
+ * change whenever the host binary would and stay put when only JavaScript does.
+ * It is computed from the build's inputs rather than the built binary, which
+ * isn't reproducible and differs between arm64 and x86_64 for the same code --
+ * where one desktop's bundle serves both. The inputs are what optionalNativeModules
+ * and the build compile in: React Native, basalt-core and the desktop's host
+ * package, Expo's module core, worklets, Reanimated, Skia, every capability
+ * package and codegen'd module, by exact version, and the source of the app's
+ * own `modules/<name>/native/`, by content.
+ */
+export function runtimeFingerprint(projectRoot: string, platform: PackagePlatform): string {
+  const lines = ['basalt-runtime 1', `desktop ${platform}`];
+  const versionOf = (dir: string): string => {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      return `${manifest.name ?? path.basename(dir)}@${manifest.version ?? '?'}`;
+    } catch {
+      return `${path.basename(dir)}@?`;
+    }
+  };
+  const named = [
+    'react-native',
+    'basalt-core',
+    HOST_PACKAGES[platform],
+    'expo-modules-core',
+    'react-native-worklets',
+    'react-native-reanimated',
+    '@shopify/react-native-skia',
+  ];
+  for (const name of named) {
+    let dir = name == null ? null : findPackage(name, projectRoot);
+    if (dir == null && name === 'expo-modules-core') {
+      const expo = findPackage('expo', projectRoot);
+      dir = expo == null ? null : findPackage('expo-modules-core', expo);
+    }
+    if (dir != null) {
+      lines.push(`package ${versionOf(dir)}`);
+    }
+  }
+  for (const dir of capabilityPackages(projectRoot)) {
+    lines.push(`package ${versionOf(dir)}`);
+  }
+  for (const name of packagesWithSpecs(projectRoot)) {
+    const dir = findPackage(name, projectRoot);
+    lines.push(`package ${dir == null ? `${name}@?` : versionOf(dir)}`);
+  }
+  for (const dir of localNativeModules(projectRoot)) {
+    lines.push(`module ${path.basename(dir)} ${hashTree(path.join(dir, 'native'))}`);
+  }
+  const unique = [...new Set(lines.slice(2))].sort();
+  return crypto
+    .createHash('sha256')
+    .update([...lines.slice(0, 2), ...unique].join('\n'))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/** SHA-256 over every file under `dir`, by relative path and content, in a fixed order. */
+function hashTree(dir: string): string {
+  const hash = crypto.createHash('sha256');
+  const walk = (current: string): void => {
+    const entries = fs.readdirSync(current, {withFileTypes: true}).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        hash.update(`${path.relative(dir, full).split(path.sep).join('/')}\0`);
+        hash.update(fs.readFileSync(full));
+        hash.update('\0');
+      }
+    }
+  };
+  walk(dir);
+  return hash.digest('hex');
 }
 
 /**
@@ -1449,6 +1531,7 @@ async function runDesktop(
     outputDir: path.resolve(projectRoot, 'build'),
     projectRoot,
     bundlePath,
+    runtime: runtimeFingerprint(projectRoot, target.platform),
   });
   hostBinary = packaged.launchPath;
   if (packaged.appPath != null) {
@@ -1567,6 +1650,7 @@ export async function packageDesktop(
     projectRoot,
     bundlePath,
     module,
+    runtime: runtimeFingerprint(projectRoot, target.platform),
   });
   const resourcesDir = path.dirname(bundlePath);
 

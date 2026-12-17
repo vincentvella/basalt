@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,18 @@ struct AppIdentity {
   // line; a packaged app launched from Finder has no command line, so the
   // packager records it here. Empty when nothing did.
   std::string module;
+  // A fingerprint of the native code this package was built with; a JavaScript
+  // update runs only on the runtime it was built for. Empty for an app packaged
+  // before updates existed.
+  std::string runtime;
+  // When the package was made, in milliseconds since the epoch: an update
+  // published earlier than this is older than the app and never runs.
+  std::int64_t packagedAt = 0;
+  // Where the app looks for JavaScript updates, and the Ed25519 public key
+  // (base64 of 32 bytes) they must be signed with. Both empty unless the app
+  // opted in with `basalt.updates` in app.json.
+  std::string updatesUrl;
+  std::string updatesPublicKey;
 
   bool empty() const {
     return identifier.empty();
@@ -47,7 +60,14 @@ struct AppIdentity {
 //
 // Separate from the cached reader below so that it can be tested: the cache is
 // process-wide and answers once, which a test cannot work with.
+//
+// When `bundlePath` is a staged JavaScript update (an `update.json` beside it),
+// the identity comes from beside the bundle the app shipped with instead: an
+// update carries no identity of its own, so it cannot change the key it is
+// checked against. The overload takes that shipped bundle for a test; the other
+// asks shippedBundlePath().
 AppIdentity readAppIdentity(const std::string &bundlePath);
+AppIdentity readAppIdentity(const std::string &bundlePath, const std::string &shippedBundle);
 
 // Reads `app.identity.json` from beside `bundlePath`. Returns an empty identity
 // when there is none, which is not an error.

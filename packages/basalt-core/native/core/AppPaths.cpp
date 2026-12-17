@@ -84,6 +84,10 @@ std::string applicationResourcePath() {
 }
 
 std::string packagedBundlePath() {
+  return shippedBundlePath();
+}
+
+std::string shippedBundlePath() {
   const std::string resources = applicationResourcePath();
   if (resources.empty()) {
     return {};

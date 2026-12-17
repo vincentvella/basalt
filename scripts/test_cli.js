@@ -1725,6 +1725,103 @@ test('a packaged launch finds its module in app.identity.json', () => {
   assert.ok(!('module' in JSON.parse(fs.readFileSync(plain, 'utf8'))));
 });
 
+// JavaScript updates (openspec/changes/add-js-updates). An update runs only on
+// the native code it was built for, which packaging records as a fingerprint,
+// and only for an app that opted in with both an address and a key.
+
+/** An app whose dependencies are the platform's own packages, at fixed versions. */
+function runtimeApp(extra = {}) {
+  const deps = {'react-native': '0.87.0', 'basalt-core': '0.2.16', 'basalt-appkit': '0.2.16', ...extra};
+  const root = appWith(
+    Object.fromEntries(Object.keys(deps).map(name => [name, '*'])),
+    Object.fromEntries(Object.entries(deps).map(([name, version]) => [name, {name, version}])),
+  );
+  fs.writeFileSync(path.join(root, 'App.tsx'), 'export default () => null;\n');
+  return root;
+}
+
+test('the runtime fingerprint does not change when only JavaScript does', () => {
+  const root = runtimeApp();
+  const before = desktop.runtimeFingerprint(root, 'macos');
+  fs.writeFileSync(path.join(root, 'App.tsx'), 'export default () => "changed";\n');
+  fs.mkdirSync(path.join(root, 'assets'), {recursive: true});
+  fs.writeFileSync(path.join(root, 'assets', 'logo.png'), 'png');
+  assert.strictEqual(desktop.runtimeFingerprint(root, 'macos'), before);
+});
+
+test('the runtime fingerprint changes with any native input', () => {
+  const root = runtimeApp();
+  const base = desktop.runtimeFingerprint(root, 'macos');
+  // Another desktop is other native code.
+  assert.notStrictEqual(desktop.runtimeFingerprint(root, 'linux'), base);
+  // A new React Native.
+  const newerRn = runtimeApp({'react-native': '0.88.0'});
+  assert.notStrictEqual(desktop.runtimeFingerprint(newerRn, 'macos'), base);
+  // A capability package added.
+  const withPackage = runtimeApp();
+  fs.writeFileSync(
+    path.join(withPackage, 'package.json'),
+    JSON.stringify({name: 'an-app', dependencies: {'react-native': '*', 'basalt-core': '*', 'basalt-appkit': '*', 'basalt-notifications': '*'}}),
+  );
+  const notify = path.join(withPackage, 'node_modules', 'basalt-notifications');
+  fs.mkdirSync(path.join(notify, 'native'), {recursive: true});
+  fs.writeFileSync(path.join(notify, 'package.json'), JSON.stringify({name: 'basalt-notifications', version: '0.2.16', basalt: {native: 'native/CMakeLists.txt'}}));
+  fs.writeFileSync(path.join(notify, 'native', 'CMakeLists.txt'), '# native\n');
+  const packaged = desktop.runtimeFingerprint(withPackage, 'macos');
+  assert.notStrictEqual(packaged, base);
+  // A local native module added, then its source edited.
+  const native = path.join(withPackage, 'modules', 'Thing', 'native');
+  fs.mkdirSync(native, {recursive: true});
+  fs.writeFileSync(path.join(native, 'CMakeLists.txt'), '# thing\n');
+  fs.writeFileSync(path.join(native, 'Thing.cpp'), 'int thing() { return 1; }\n');
+  const withModule = desktop.runtimeFingerprint(withPackage, 'macos');
+  assert.notStrictEqual(withModule, packaged);
+  fs.writeFileSync(path.join(native, 'Thing.cpp'), 'int thing() { return 2; }\n');
+  assert.notStrictEqual(desktop.runtimeFingerprint(withPackage, 'macos'), withModule);
+});
+
+test('the runtime fingerprint is the same on either CPU', () => {
+  // One desktop's bundle serves arm64 and x86_64, so one update must too.
+  const root = runtimeApp();
+  const here = desktop.runtimeFingerprint(root, 'macos');
+  const arch = Object.getOwnPropertyDescriptor(process, 'arch');
+  Object.defineProperty(process, 'arch', {value: process.arch === 'arm64' ? 'x64' : 'arm64'});
+  try {
+    assert.strictEqual(desktop.runtimeFingerprint(root, 'macos'), here);
+  } finally {
+    Object.defineProperty(process, 'arch', arch);
+  }
+});
+
+test('a package records its runtime, when it was made, and an update opt-in only when declared in full', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-identity-'));
+  const bundle = path.join(dir, 'main.jsbundle.js');
+  const key = Buffer.alloc(32, 7).toString('base64');
+
+  const opted = packageApp.readAppConfig(
+    projectWith({'app.json': JSON.stringify({name: 'demo', basalt: {updates: {url: 'https://example.com/u/', publicKey: key}}})}),
+  );
+  const before = Date.now();
+  const written = JSON.parse(fs.readFileSync(packageApp.writeIdentity(bundle, opted, 'main', 'abc123'), 'utf8'));
+  assert.strictEqual(written.runtime, 'abc123');
+  assert.ok(written.packagedAt >= before && written.packagedAt <= Date.now());
+  assert.deepStrictEqual(written.updates, {url: 'https://example.com/u', publicKey: key});
+
+  const plain = packageApp.readAppConfig(projectWith({'app.json': '{"name":"demo"}'}));
+  assert.ok(!('updates' in JSON.parse(fs.readFileSync(packageApp.writeIdentity(bundle, plain), 'utf8'))));
+});
+
+test('half an update opt-in stops packaging and says which half is missing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-identity-'));
+  const bundle = path.join(dir, 'main.jsbundle.js');
+  const config = updates => packageApp.readAppConfig(projectWith({'app.json': JSON.stringify({name: 'demo', basalt: {updates}})}));
+  assert.throws(() => packageApp.writeIdentity(bundle, config({url: 'https://example.com/u'})), /a url but no publicKey/);
+  assert.throws(() => packageApp.writeIdentity(bundle, config({publicKey: Buffer.alloc(32).toString('base64')})), /a publicKey but no url/);
+  assert.throws(() => packageApp.writeIdentity(bundle, config({url: 'https://example.com/u', publicKey: 'c2hvcnQ='})), /32 bytes/);
+  assert.throws(() => packageApp.writeIdentity(bundle, config({url: 'ftp://example.com', publicKey: Buffer.alloc(32).toString('base64')})), /http\(s\) address/);
+  assert.ok(!fs.existsSync(path.join(dir, 'app.identity.json')), 'nothing written for a refused opt-in');
+});
+
 test("otool's listing is read as dependencies, not counting a library's own id", () => {
   const listing = [
     '/x/lib/libglog.1.dylib:',
