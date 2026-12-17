@@ -61,11 +61,13 @@
 - [x] 3.2 The first applied mount in `MountingWalk::applyMutations` removes
       `pending`. Done when a test sees `pending` gone after a first mount and
       present when there was none.
-- [ ] 3.3 The same scenario, end to end, on macOS, Linux and Windows. An app
-      packaged with updates, with a verified update staged, renders the
-      update's text. With the update's signature corrupted, it renders the
-      bundled text and the update is deleted. Done when
-      `scripts/integration_test.py` runs it on all three in CI.
+- [ ] 3.3 End to end on macOS, the one desktop with a packaged release. An app
+      packaged with `package-macos` and updates declared, with a verified
+      update staged, renders the update's text. With the update's signature
+      corrupted, it renders the bundled text and the update is deleted. Done
+      when it runs in the macOS integration suite in CI. (Linux and Windows run
+      the shared choice in their unit suites; see the spec's refusal
+      requirement and 4.3.)
 
 ## 4. The `basalt-updates` package
 
@@ -82,7 +84,9 @@
       pattern. Done when a test against a local static server covers:
       - newer: staged;
       - the same: nothing downloaded;
-      - a short body: refused with the file named.
+      - a short body: refused with the file named;
+      - on Linux or Windows: the check fails saying updates need a packaged
+        release, and nothing is downloaded.
 
 ## 5. Publishing
 

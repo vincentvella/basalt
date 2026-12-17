@@ -102,14 +102,25 @@ or an update, and for an update, its identifier and when it was published.
 - **WHEN** the app is running a staged update
 - **THEN** JavaScript can read that update's identifier and publication time
 
-### Requirement: Every desktop chooses its bundle the same way
+### Requirement: A desktop without a packaged release refuses updates plainly
 
-The system SHALL choose, verify and abandon updates by the same rules on Linux,
-macOS and Windows. No desktop SHALL refuse the capability. An update is built for
-one desktop's bundle, so each desktop has its own updates.
+The system SHALL offer JavaScript updates only on a desktop where an app ships
+as a packaged release with its bundle inside, which today is macOS. Elsewhere,
+checking for or fetching an update SHALL fail with a message saying updates need
+a packaged release on that desktop, and nothing SHALL be downloaded or staged.
+The rules for choosing, verifying and abandoning an update SHALL be shared by
+every desktop, so a desktop that gains a packaged release gets them unchanged.
 
-#### Scenario: The same mistake on every desktop
+#### Scenario: Checking for an update on Linux
 
-- **WHEN** an update signed by the wrong key is staged on each desktop
-- **THEN** each desktop refuses it, runs the bundle it shipped with, and deletes
+- **WHEN** an app on Linux checks for an update
+- **THEN** the check fails, saying JavaScript updates need a packaged release,
+  which Linux doesn't have yet
+- **AND** nothing is downloaded
+
+#### Scenario: The same rules wherever they run
+
+- **WHEN** the core tests that stage an update signed by the wrong key run on
+  Linux, macOS and Windows
+- **THEN** each refuses it, answers the bundle the app shipped with, and deletes
   the update

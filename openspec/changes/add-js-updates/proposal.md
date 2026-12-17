@@ -41,10 +41,15 @@ vouch for it. The host has to vouch for it instead, before running it.
   for the same way as the rest of it.
 - **A `publish-update` command** builds the bundle and its assets the same way
   packaging does. It signs them with the developer's private key and writes an
-  update (a manifest plus an archive) into a directory. Hosting is left to the
+  update (a signed manifest plus the loose files it lists) into a directory. Hosting is left to the
   app: anything that serves files works, a GitHub release included.
-- **All three hosts get it at once**, since choosing and verifying the bundle
-  is core's job. No host refuses it.
+- **macOS first, and the others say why not.** Only macOS has a packaged
+  release (`package-macos`, with the bundle inside the app). On Linux and
+  Windows the host runs `build/main.jsbundle.js` from the project folder, so
+  there is no shipped bundle for an update to replace. There, checking for an
+  update fails with that reason. Choosing and verifying is shared core code,
+  unit-tested on all three, so a desktop that gains a packaged release gets
+  updates without new rules.
 
 ## Capabilities
 
