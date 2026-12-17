@@ -58,6 +58,7 @@ set(BASALT_TEST_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/tests
 set(BASALT_CORE_TESTS
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_app_identity.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_update_manifest.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_js_updates.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_animation_frames.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_app_paths.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_scroll_animation.cpp
@@ -298,6 +299,8 @@ if(DEFINED RN_DIR)
     core/AppPaths.cpp
     # A JavaScript update's manifest and the checks it passes before it runs.
     core/UpdateManifest.cpp
+    # Which bundle a packaged app runs: the shipped one or a staged update.
+    core/JsUpdates.cpp
     # The store under async-storage. Portable, and compiled whether or not the
     # app installed async-storage: it is a key-value store over files, every
     # rule in it is testable without a runtime, and the tests run in all three

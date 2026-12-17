@@ -44,7 +44,7 @@
 
 ## 3. Choosing the bundle at launch (core, all three hosts)
 
-- [ ] 3.1 `packagedBundlePath()` runs the promote, abandon, verify and run
+- [x] 3.1 `packagedBundlePath()` runs the promote, abandon, verify and run
       steps from design.md against `<data>/updates/`. It returns the bundled
       path when the app has no `updates` in its identity. Done when
       `tests/test_js_updates.cpp` covers each case, using a temporary data
@@ -58,7 +58,7 @@
       - `pending` left from a failed start;
       - a complete `next/`;
       - a partial `next.partial/`, which is ignored.
-- [ ] 3.2 The first applied mount in `MountingWalk::applyMutations` removes
+- [x] 3.2 The first applied mount in `MountingWalk::applyMutations` removes
       `pending`. Done when a test sees `pending` gone after a first mount and
       present when there was none.
 - [ ] 3.3 The same scenario, end to end, on macOS, Linux and Windows. An app

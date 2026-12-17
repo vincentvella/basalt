@@ -74,6 +74,10 @@ std::string shippedBundlePath();
 // fails and a packaged run where it does not.
 std::string applicationDataPath();
 
+// The same, for an app whose identifier is known before its identity has been
+// read and cached: choosing which bundle to run happens before that.
+std::string applicationDataPathFor(std::string identifier);
+
 // `NativeModules.BasaltApp`, which is how JavaScript asks.
 class DesktopAppModule : public facebook::react::TurboModule {
  public:
