@@ -61,7 +61,7 @@
 - [x] 3.2 The first applied mount in `MountingWalk::applyMutations` removes
       `pending`. Done when a test sees `pending` gone after a first mount and
       present when there was none.
-- [ ] 3.3 End to end on macOS, the one desktop with a packaged release. An app
+- [x] 3.3 End to end on macOS, the one desktop with a packaged release. An app
       packaged with `package-macos` and updates declared, with a verified
       update staged, renders the update's text. With the update's signature
       corrupted, it renders the bundled text and the update is deleted. Done
@@ -71,7 +71,7 @@
 
 ## 4. The `basalt-updates` package
 
-- [ ] 4.1 Package skeleton on the capability-package contract
+- [x] 4.1 Package skeleton on the capability-package contract
       (`packages/basalt-updates`, `native/CMakeLists.txt`, portable C++ only).
       Done when an app with it installed builds on the three hosts, and core
       still builds without it.
@@ -79,7 +79,7 @@
       whole set with core's verifier, and rename to `next/` only on success.
       It reports what failed. Done when its unit test stages a good set, and
       refuses a set with one wrong byte, leaving no `next/`.
-- [ ] 4.3 JavaScript API: `checkForUpdate()`, `fetchUpdate()` and
+- [x] 4.3 JavaScript API: `checkForUpdate()`, `fetchUpdate()` and
       `currentUpdate()`, typed, with the README showing the one-call-at-launch
       pattern. Done when a test against a local static server covers:
       - newer: staged;
