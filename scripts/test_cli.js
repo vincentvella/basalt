@@ -1831,7 +1831,11 @@ test('update-keys writes a private key that signs what its printed public key ve
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-keys-'));
   const keyPath = path.join(dir, 'nested', 'app.pem');
   const {publicKey} = publishUpdate.makeUpdateKeys(keyPath);
-  assert.strictEqual(fs.statSync(keyPath).mode & 0o777, 0o600, 'the private key is readable by its owner only');
+  // Windows has no Unix permission bits to read back; the key is written with
+  // mode 0600 there too, which Node maps to what NTFS can express.
+  if (process.platform !== 'win32') {
+    assert.strictEqual(fs.statSync(keyPath).mode & 0o777, 0o600, 'the private key is readable by its owner only');
+  }
   assert.strictEqual(Buffer.from(publicKey, 'base64').length, 32);
 
   const message = Buffer.from('basalt-update 1\n');
