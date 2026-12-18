@@ -18,5 +18,12 @@
 'use strict';
 
 module.exports = {
-  commands: [require('./cli/runMacos'), require('./cli/packageMacos'), require('./cli/signMacos')],
+  commands: [
+    require('./cli/runMacos'),
+    require('./cli/packageMacos'),
+    require('./cli/signMacos'),
+    // JavaScript updates: macOS has the one packaged release an update replaces.
+    require('./cli/updateKeys'),
+    require('./cli/publishUpdate'),
+  ],
 };

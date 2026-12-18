@@ -132,6 +132,8 @@ module.exports = withDesktopPlatforms(mergeConfig(getDefaultConfig(__dirname), {
       // import one the way an app that installed it would.
       'basalt-subprocess': path.resolve(
         __dirname, '..', 'packages', 'basalt-subprocess'),
+      'basalt-updates': path.resolve(
+        __dirname, '..', 'packages', 'basalt-updates'),
       // Expo, borrowed from an app that has it installed.
       //
       // This directory is not an npm package and nothing is installed into it,

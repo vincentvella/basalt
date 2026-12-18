@@ -1,6 +1,7 @@
 #include "AppPaths.h"
 
 #include "AppIdentity.h"
+#include "JsUpdates.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -84,6 +85,27 @@ std::string applicationResourcePath() {
 }
 
 std::string packagedBundlePath() {
+  // Decided once per process: the choice writes `pending`, and a second call
+  // would read that as a failed launch.
+  static const std::string chosen = [] {
+    const std::string shipped = shippedBundlePath();
+    if (shipped.empty()) {
+      return shipped;
+    }
+    const AppIdentity identity = readAppIdentity(shipped);
+    if (identity.updatesUrl.empty()) {
+      return shipped;
+    }
+    const std::string data = applicationDataPathFor(identity.identifier);
+    if (data.empty()) {
+      return shipped;
+    }
+    return updates::chooseBundle(shipped, identity, std::filesystem::path(data) / "updates").bundlePath;
+  }();
+  return chosen;
+}
+
+std::string shippedBundlePath() {
   const std::string resources = applicationResourcePath();
   if (resources.empty()) {
     return {};
@@ -101,7 +123,10 @@ std::string applicationDataPath() {
   // `cli/packageApp.ts` invents `com.basalt.<slug>` for an app that declared
   // none, and writes it into app.identity.json; a development run has no such
   // file and lands here with nothing.
-  std::string identifier = appIdentity().identifier;
+  return applicationDataPathFor(appIdentity().identifier);
+}
+
+std::string applicationDataPathFor(std::string identifier) {
   if (identifier.empty()) {
     identifier = "basalt.development";
   }

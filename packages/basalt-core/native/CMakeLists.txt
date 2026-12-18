@@ -57,6 +57,8 @@ set(BASALT_TEST_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/tests
 # asked about, because it differs by machine.
 set(BASALT_CORE_TESTS
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_app_identity.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_update_manifest.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_js_updates.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_animation_frames.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_app_paths.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_scroll_animation.cpp
@@ -295,6 +297,10 @@ if(DEFINED RN_DIR)
     # Where a packaged app's own files are, which the packager decides and an
     # app should not have to work out; see the header.
     core/AppPaths.cpp
+    # A JavaScript update's manifest and the checks it passes before it runs.
+    core/UpdateManifest.cpp
+    # Which bundle a packaged app runs: the shipped one or a staged update.
+    core/JsUpdates.cpp
     # The store under async-storage. Portable, and compiled whether or not the
     # app installed async-storage: it is a key-value store over files, every
     # rule in it is testable without a runtime, and the tests run in all three
@@ -461,6 +467,16 @@ if(DEFINED RN_DIR)
   # asks for an http client, so the missing dependency stayed invisible until
   # the macOS host asked.
   target_link_libraries(basalt_core PUBLIC rn_core CURL::libcurl)
+  # Ed25519 and SHA-512, for checking a JavaScript update before it runs: one
+  # verifier for all three desktops instead of CryptoKit, CNG and OpenSSL. C,
+  # vendored unmodified; see vendor/monocypher/README.md.
+  enable_language(C)
+  add_library(basalt_monocypher STATIC
+    vendor/monocypher/monocypher.c
+    vendor/monocypher/monocypher-ed25519.c)
+  target_include_directories(basalt_monocypher PUBLIC vendor/monocypher)
+  set_target_properties(basalt_monocypher PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
+  target_link_libraries(basalt_core PUBLIC basalt_monocypher)
   if(TARGET expo_core)
     target_link_libraries(basalt_core PUBLIC expo_core)
     target_sources(basalt_core PUBLIC $<TARGET_OBJECTS:expo_core>)

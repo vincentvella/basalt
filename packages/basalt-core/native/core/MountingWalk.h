@@ -40,6 +40,7 @@
 #include "DebuggingOverlay.h"
 #include "DesktopControls.h"
 #include "HoverTracker.h"
+#include "JsUpdates.h"
 #include "TestSettle.h"
 #include "PlatformServices.h"
 #include "PullToRefresh.h"
@@ -250,6 +251,10 @@ class MountingWalk {
     // this in one file rather than in three. Only the first is kept; see
     // core/TestSettle.h.
     noteMountApplied();
+    // And that a JavaScript update, if one runs, got as far as a screen: it is
+    // no longer pending, so the next launch won't take it for a failed one. One
+    // relaxed load after the first; see core/JsUpdates.h.
+    updates::markStarted();
 
     // Before anything is walked: an instance teardown may have announced itself
     // from another thread while this transaction sat on the queue, and the

@@ -133,3 +133,44 @@ TEST(the_main_window_is_titled_after_the_app) {
   const Beside none("");
   EXPECT_EQ(basalt::titleFor(readAppIdentity(none.bundlePath()), "basalt-core"), std::string("basalt-core"));
 }
+
+// What a package records for JavaScript updates: the runtime its native code
+// is, when it was made, and -- only when the app opted in -- where to look and
+// the key to check against. Half an opt-in (an address with no key) reads as
+// none, because an address with nothing to check against is a way to run
+// unchecked code.
+TEST(identity_carries_the_runtime_and_the_update_opt_in) {
+  const Beside opted(R"({"identifier": "dev.example.demo", "runtime": "abc", "packagedAt": 1797400000000,
+                         "updates": {"url": "https://example.com/u", "publicKey": "AAAA"}})");
+  const AppIdentity identity = readAppIdentity(opted.bundlePath());
+  EXPECT_EQ(identity.runtime, std::string("abc"));
+  EXPECT_EQ((long long)identity.packagedAt, 1797400000000LL);
+  EXPECT_EQ(identity.updatesUrl, std::string("https://example.com/u"));
+  EXPECT_EQ(identity.updatesPublicKey, std::string("AAAA"));
+
+  const Beside half(R"({"identifier": "dev.example.demo", "updates": {"url": "https://example.com/u"}})");
+  EXPECT(readAppIdentity(half.bundlePath()).updatesUrl.empty());
+
+  const Beside none(R"({"identifier": "dev.example.demo"})");
+  EXPECT(readAppIdentity(none.bundlePath()).updatesUrl.empty());
+}
+
+// A staged JavaScript update runs from the app's data directory, not its
+// resources. Its identity -- and above all the key it is checked against -- must
+// still be the shipped one, or an update could bring its own key.
+TEST(an_update_bundle_takes_its_identity_from_the_bundle_the_app_shipped_with) {
+  const Beside shipped(R"({"identifier": "com.example.shipped", "updates": {"url": "u", "publicKey": "SHIPPED"}})");
+  const Beside update(R"({"identifier": "com.example.forged", "updates": {"url": "u", "publicKey": "FORGED"}})");
+  {
+    std::ofstream manifest(update.directory / "update.json");
+    manifest << "{}";
+  }
+  const AppIdentity identity = readAppIdentity(update.bundlePath(), shipped.bundlePath());
+  EXPECT_EQ(identity.identifier, std::string("com.example.shipped"));
+  EXPECT_EQ(identity.updatesPublicKey, std::string("SHIPPED"));
+
+  // A bundle with no update manifest beside it is not an update: a development
+  // run reads the identity beside its own bundle, as it always has.
+  const Beside plain(R"({"identifier": "com.example.plain"})");
+  EXPECT_EQ(readAppIdentity(plain.bundlePath(), shipped.bundlePath()).identifier, std::string("com.example.plain"));
+}

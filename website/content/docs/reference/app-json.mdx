@@ -130,6 +130,21 @@ A path to an entitlements plist, signed into every executable in the app when
 Only macOS has such a thing. What goes in it is Apple's to document, and the
 usual reason to need one is the App Sandbox or a hardened-runtime exception.
 
+## `basalt.updates`
+
+Where the packaged app looks for [JavaScript updates](/docs/reference/updates),
+and the Ed25519 public key they must be signed with. `update-keys` prints both
+lines.
+
+```json
+{"basalt": {"updates": {"url": "https://github.com/you/app/releases/latest/download", "publicKey": "…"}}}
+```
+
+Both or neither: half of one stops packaging, because an app with an address
+believes it gets updates, and an address with no key would be a way to run
+unchecked code. They are written into the packaged app, where its signature
+covers them, so changing either takes a native release. macOS only, for now.
+
 ## What else is read, and from where
 
 Basalt never invents these beyond the last column.

@@ -31,6 +31,7 @@
     "./cli/bundleWithAssets": "./dist/cli/bundleWithAssets.js",
     "./cli/desktop": "./dist/cli/desktop.js",
     "./cli/metro": "./dist/cli/metro.js",
+    "./cli/publishUpdate": "./dist/cli/publishUpdate.js",
     "./package.json": "./package.json"
   },
   "files": [

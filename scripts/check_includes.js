@@ -49,6 +49,8 @@ const ROOTS = [
   'packages/basalt-appkit/native/tests',
   'packages/basalt-win32/native/win32',
   'packages/basalt-win32/native/tests',
+  'packages/basalt-updates/native',
+  'packages/basalt-updates/native/tests',
 ];
 
 /**

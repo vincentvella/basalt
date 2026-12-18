@@ -2448,7 +2448,7 @@ class NotificationService:
         return self.log.read_text(encoding="utf-8") if self.log.exists() else ""
 
 
-def packaged_host(build: Path) -> Path:
+def packaged_host(build: Path, out: Path | None = None) -> Path:
     """The host as the platform's own idea of an application, where that differs.
 
     macOS is the one that differs and the one this exists for: an executable
@@ -2472,7 +2472,7 @@ def packaged_host(build: Path) -> Path:
          "platform: 'macos', hostBinary: process.argv[2],"
          "outputDir: process.argv[3], projectRoot: process.argv[4]}).launchPath);",
          str(REPO / "packages/basalt-core/dist/cli/packageApp.js"),
-         str(HOST), str(build / "app"), str(REPO / "e2e")],
+         str(HOST), str(out or build / "app"), str(REPO / "e2e")],
         cwd=REPO, capture_output=True, text=True, timeout=120,
     )
     if node.returncode != 0:
@@ -8856,6 +8856,255 @@ def test_displays(bundle: Path) -> None:
         raise Failure(f"{primaries} displays claim to be primary, out of {len(found)}")
 
 
+# The test key the core unit tests use too (native/tests/fixtures/updates):
+# published, and signing nothing but tests.
+_UPDATE_TEST_SEED = "11" * 32
+
+
+def _signed_update(bundle_text: str, runtime: str, update_id: str) -> tuple[str, str]:
+    """A manifest for an update made of `bundle_text`, signed with the test key
+    by the CLI's own signer; returns (manifest JSON, the key's public half)."""
+    script = (
+        "const crypto = require('node:crypto');"
+        "const s = require(process.argv[1]);"
+        "const key = crypto.createPrivateKey({format: 'der', type: 'pkcs8', key: Buffer.concat(["
+        "Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(process.argv[2], 'hex')])});"
+        "const text = require('node:fs').readFileSync(0);"
+        "const manifest = s.signUpdate({id: process.argv[4], runtime: process.argv[3], desktop: 'macos',"
+        " published: Date.now(), files: [{path: 'main.jsbundle.js', url: 'main.jsbundle.js',"
+        " size: text.length, sha512: s.sha512Hex(text)}]}, key.export({format: 'pem', type: 'pkcs8'}).toString());"
+        "process.stdout.write(JSON.stringify({manifest, publicKey: s.rawPublicKey(crypto.createPublicKey(key))}));"
+    )
+    node = subprocess.run(
+        ["node", "-e", script, str(REPO / "packages/basalt-core/dist/cli/updateSignature.js"),
+         _UPDATE_TEST_SEED, runtime, update_id],
+        input=bundle_text.encode("utf-8"), capture_output=True, timeout=60,
+    )
+    if node.returncode != 0:
+        raise Failure(f"could not sign the update:\n{node.stderr.decode()}")
+    answer = json.loads(node.stdout)
+    return json.dumps(answer["manifest"]), answer["publicKey"]
+
+
+def test_js_update(bundle: Path) -> None:
+    """A packaged app runs a signed JavaScript update staged for it, and runs the
+    bundle it shipped with when the update doesn't check out or didn't start.
+
+    macOS only: it is the one desktop with a packaged release, the bundle inside
+    the app. Linux and Windows run build/main.jsbundle.js from the project, so
+    there is nothing shipped for an update to replace; they run the same choice
+    in their unit suites (native/tests/test_js_updates.cpp).
+
+    Launched with no arguments, as Finder launches an app, which is the only way
+    a host asks which bundle to run. HOME is a temporary directory, so the app's
+    data directory -- and the update staged in it -- is this scenario's alone.
+    """
+    if PLATFORM != "macos":
+        raise Skipped(f"JavaScript updates need a packaged release, which {PLATFORM} doesn't have yet")
+
+    shipped_text = bundle_app(bundle.parent, "jsupdate").read_text(encoding="utf-8")
+    marker = "running the shipped bundle"
+    if marker not in shipped_text:
+        raise Failure("the jsupdate bundle doesn't carry its marker; was RUNNING renamed?")
+    update_text = shipped_text.replace(marker, "running the JS update")
+    runtime = "runtime-e2e"
+    manifest, public_key = _signed_update(update_text, runtime, "e2e-1")
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        launch = packaged_host(bundle.parent, root / "app")
+        resources = launch.parent.parent / "Resources"
+        (resources / "main.jsbundle.js").write_text(shipped_text, encoding="utf-8")
+        identifier = "dev.basalt.e2e.jsupdate"
+        (resources / "app.identity.json").write_text(json.dumps({
+            "name": "JS update", "identifier": identifier, "version": "1.0.0",
+            "module": "BasaltJsUpdate", "runtime": runtime,
+            "packagedAt": int(time.time() * 1000) - 60_000,
+            "updates": {"url": "https://example.invalid/updates", "publicKey": public_key},
+        }), encoding="utf-8")
+        home = root / "home"
+        updates = home / "Library" / "Application Support" / identifier / "updates"
+
+        def stage(manifest_json: str) -> None:
+            shutil.rmtree(updates, ignore_errors=True)
+            (updates / "current").mkdir(parents=True)
+            (updates / "current" / "main.jsbundle.js").write_text(update_text, encoding="utf-8")
+            (updates / "current" / "update.json").write_text(manifest_json, encoding="utf-8")
+
+        def run() -> tuple[str, str]:
+            dump = root / "tree.txt"
+            dump.unlink(missing_ok=True)
+            env = dict(os.environ)
+            env.update({"HOME": str(home), "BASALT_DUMP_TREE": str(dump), "BASALT_QUIT_AFTER_MS": "4000"})
+            for name in ("BASALT_TEST_TAP", "BASALT_TEST_TYPE"):
+                env.pop(name, None)
+            result = run_host_process([str(launch)], cwd=root, env=env, capture_output=True,
+                                      text=True, timeout=90)
+            _remember_output(result.stderr)
+            check_output(result.stderr, result.returncode)
+            if not dump.exists():
+                raise Failure("host wrote no widget tree")
+            return dump.read_text(encoding="utf-8"), result.stderr
+
+        # A verified update runs, and having rendered it is no longer pending.
+        stage(manifest)
+        tree, _ = run()
+        expect_contains(tree, "running the JS update", "a signed update for this runtime should run")
+        if (updates / "pending").exists():
+            raise Failure("the update rendered, but is still marked pending")
+
+        # A signature that doesn't check out: the shipped bundle runs, and the
+        # update is deleted.
+        forged = json.loads(manifest)
+        forged["signature"] = ("A" if forged["signature"][0] != "A" else "B") + forged["signature"][1:]
+        stage(json.dumps(forged))
+        tree, stderr = run()
+        expect_contains(tree, "running the shipped bundle", "a forged update must not run")
+        if (updates / "current").exists():
+            raise Failure("the forged update was left in place")
+        if "running the bundle the app shipped with" not in stderr:
+            raise Failure("the refusal wasn't logged")
+
+        # An update whose last launch never rendered is given up on.
+        stage(manifest)
+        (updates / "pending").write_text("e2e-1", encoding="utf-8")
+        tree, _ = run()
+        expect_contains(tree, "running the shipped bundle", "an update that didn't start should be abandoned")
+        if (updates / "abandoned").read_text(encoding="utf-8") != "e2e-1":
+            raise Failure("the abandoned update wasn't remembered")
+
+
+class _UpdateServer:
+    """Serves a directory over HTTP on a free port, quietly: an update host."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def __enter__(self) -> "_UpdateServer":
+        directory = str(self.directory)
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *arguments, **keywords):
+                super().__init__(*arguments, directory=directory, **keywords)
+
+            def log_message(self, *arguments) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+def test_js_update_fetch(bundle: Path) -> None:
+    """basalt-updates checks for, downloads and stages an update, refuses one
+    that doesn't arrive whole, and says nothing is newer when nothing is -- and on
+    a desktop with no packaged release, says that instead of downloading.
+
+    macOS: a packaged host launched with no arguments, its update address a
+    local server. The app (e2e/jsupdatefetch.tsx) checks and fetches at launch
+    and prints what it was told; the staged update is then run by a relaunch,
+    which is the whole loop. Linux and Windows: the same app run as a
+    development run, which must refuse.
+    """
+    app_text = bundle_app(bundle.parent, "jsupdatefetch").read_text(encoding="utf-8")
+    marker = "version: shipped"
+    if marker not in app_text:
+        raise Failure("the jsupdatefetch bundle doesn't carry its marker; was VERSION renamed?")
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        home = root / "home"
+        home.mkdir()
+
+        def run(command: list[str]) -> str:
+            dump = root / "tree.txt"
+            dump.unlink(missing_ok=True)
+            env = dict(os.environ)
+            env.update({"HOME": str(home), "BASALT_DUMP_TREE": str(dump), "BASALT_QUIT_AFTER_MS": "6000"})
+            for name in ("BASALT_TEST_TAP", "BASALT_TEST_TYPE"):
+                env.pop(name, None)
+            result = run_host_process(command, cwd=root, env=env, capture_output=True, text=True, timeout=120)
+            _remember_output(result.stderr)
+            check_output(result.stderr, result.returncode)
+            if not dump.exists():
+                raise Failure("host wrote no widget tree")
+            return dump.read_text(encoding="utf-8")
+
+        if PLATFORM != "macos":
+            app = root / "jsupdatefetch.jsbundle.js"
+            app.write_text(app_text, encoding="utf-8")
+            tree = run([str(HOST), str(app), "BasaltJsUpdateFetch"])
+            expect_contains(tree, "error: JavaScript updates need a packaged release",
+                            f"{PLATFORM} has no packaged release, so the check must say so")
+            if any(home.rglob("next*")):
+                raise Failure("something was staged on a desktop that refuses updates")
+            return
+
+        runtime = "runtime-e2e"
+        update_text = app_text.replace(marker, "version: updated")
+        launch = packaged_host(bundle.parent, root / "app")
+        resources = launch.parent.parent / "Resources"
+        identifier = "dev.basalt.e2e.jsupdatefetch"
+        updates = home / "Library" / "Application Support" / identifier / "updates"
+        served = root / "served"
+        served.mkdir()
+
+        def package(packaged_at: int, public_key: str, url: str) -> None:
+            (resources / "main.jsbundle.js").write_text(app_text, encoding="utf-8")
+            (resources / "app.identity.json").write_text(json.dumps({
+                "name": "JS update fetch", "identifier": identifier, "version": "1.0.0",
+                "module": "BasaltJsUpdateFetch", "runtime": runtime, "packagedAt": packaged_at,
+                "updates": {"url": url, "publicKey": public_key},
+            }), encoding="utf-8")
+
+        def publish(body: bytes) -> str:
+            manifest, public_key = _signed_update(update_text, runtime, "e2e-2")
+            (served / f"macos-{runtime}.json").write_text(manifest, encoding="utf-8")
+            (served / "main.jsbundle.js").write_bytes(body)
+            return public_key
+
+        with _UpdateServer(served) as server:
+            full = update_text.encode("utf-8")
+
+            # Newer: checked, downloaded, verified and staged...
+            key = publish(full)
+            package(int(time.time() * 1000) - 60_000, key, server.url)
+            tree = run([str(launch)])
+            expect_contains(tree, "fetch: staged e2e-2", "a newer update should be staged")
+            if not (updates / "next" / "update.json").exists():
+                raise Failure("the update was reported staged but next/ has no manifest")
+
+            # ...and the next launch runs it, and finds nothing newer.
+            tree = run([str(launch)])
+            expect_contains(tree, "version: updated", "the staged update should run at the next launch")
+            expect_contains(tree, "check: up to date", "the running update is the newest")
+
+            # Nothing newer than the app itself: nothing downloaded.
+            shutil.rmtree(updates, ignore_errors=True)
+            key = publish(full)
+            package(int(time.time() * 1000) + 60_000, key, server.url)
+            tree = run([str(launch)])
+            expect_contains(tree, "check: up to date", "an update older than the app isn't offered")
+            if (updates / "next").exists():
+                raise Failure("an update older than the app was staged")
+
+            # A short body: refused, with the file named, and nothing staged.
+            shutil.rmtree(updates, ignore_errors=True)
+            key = publish(full[:-10])
+            package(int(time.time() * 1000) - 60_000, key, server.url)
+            tree = run([str(launch)])
+            expect_contains(tree, "error: main.jsbundle.js: got", "a short download must be refused by name")
+            if (updates / "next").exists():
+                raise Failure("a short download was staged")
+
+
 def test_quit_request(bundle: Path) -> None:
     """Being asked before the *application* quits, and refusing.
 
@@ -9258,6 +9507,10 @@ SCENARIOS = [
     ("a crash says where it died, and still exits with the signal",
      test_crash_handler),
     ("an application can refuse to quit, and then agree", test_quit_request),
+    ("a packaged app runs a signed JS update, and its own bundle when one fails",
+     test_js_update),
+    ("basalt-updates fetches and stages an update, or says why not",
+     test_js_update_fetch),
     ("DevTools' overlay draws a highlight, and a trace update takes itself down",
      test_debugging_overlay),
     ("the developer menu reloads, and shows the element inspector", test_dev_menu),

@@ -41,6 +41,11 @@ std::string applicationResourcePath();
 // way Finder and the Dock launch an application.
 std::string packagedBundlePath();
 
+// The bundle the app shipped with, in its resources, or empty when there is
+// none. Unlike packagedBundlePath() this never names a JavaScript update: it is
+// what an update is checked against, and where the app's identity lives.
+std::string shippedBundlePath();
+
 // Where the application may keep what it writes, created if it is not there,
 // or empty when there is nowhere to put it.
 //
@@ -68,6 +73,10 @@ std::string packagedBundlePath();
 // is the honest trade: the alternative is a development run where storage
 // fails and a packaged run where it does not.
 std::string applicationDataPath();
+
+// The same, for an app whose identifier is known before its identity has been
+// read and cached: choosing which bundle to run happens before that.
+std::string applicationDataPathFor(std::string identifier);
 
 // `NativeModules.BasaltApp`, which is how JavaScript asks.
 class DesktopAppModule : public facebook::react::TurboModule {

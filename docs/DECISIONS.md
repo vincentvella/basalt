@@ -868,3 +868,27 @@ So the shadow node stays a root-kind node sized from its state and positioned
 absolutely. What is left in that entry is real and smaller: `animationType` is
 ignored, and so are `presentationStyle` and the iOS orientation props. Those are
 differences an app can see; "it is not a window" is not.
+
+## JavaScript updates are their own thing, not auto-update (2026-12-17)
+
+`desktop-capabilities.md` decided against an auto-update API: replacing an app
+is Sparkle on macOS, MSIX or a custom updater on Windows, and the package
+manager on Linux, three answers rather than one. That still stands. A
+JavaScript update is a different and smaller thing: the native code stays what
+was signed and installed, and only the bundle it runs changes. That is one
+answer on every desktop, because the bundle is chosen in core.
+
+What makes it safe is where the trust comes from. An update lives outside the
+signed app, so nothing the operating system checks vouches for it. The host does,
+on every launch: a signature by the key the app was packaged with (read from the
+app's own resources, never from the update), the runtime fingerprint of its
+native code, a publication time after the package, and every file's digest. One
+vendored verifier (Monocypher) rather than CryptoKit, CNG and OpenSSL, so three
+desktops cannot disagree about what verifies.
+
+It is macOS-only today, and says so elsewhere rather than pretending: Linux and
+Windows have no packaged release, so there is no shipped bundle to replace. The
+choice and the checks are shared core code with tests in all three suites, so a
+desktop that gains a packaged release gets updates without new rules.
+openspec/changes/add-js-updates has the rest.
+
