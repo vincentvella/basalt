@@ -1962,6 +1962,21 @@ test('basalt.resources cannot write outside the app', () => {
   assert.ok(fs.existsSync(path.join(resourcesDir, 'bin', 'tool')));
 });
 
+test("every basalt-core module a host package's commands load is one basalt-core exports", () => {
+  // In this repository `shared()` finds core by path, so a missing export only
+  // shows in an installed app -- where every command of that package then fails
+  // to load. publish-update shipped that way until a trial in a real app.
+  const {exports: exported} = JSON.parse(fs.readFileSync(path.join(REPO, 'packages/basalt-core/package.json'), 'utf8'));
+  for (const host of ['basalt-appkit', 'basalt-gtk', 'basalt-win32']) {
+    const dir = path.join(REPO, 'packages', host, 'cli');
+    for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) {
+      for (const [, subpath] of fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/shared\('([^']+)'\)/g)) {
+        assert.ok(`./${subpath}` in exported, `${host}/cli/${file} loads basalt-core/${subpath}, which basalt-core doesn't export`);
+      }
+    }
+  }
+});
+
 test('package-macos, sign-macos and the update commands are registered beside run-macos', () => {
   const config = require(path.join(REPO, 'packages/basalt-appkit/react-native.config.js'));
   assert.deepStrictEqual(config.commands.map(c => c.name), [
