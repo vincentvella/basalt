@@ -115,7 +115,7 @@
 
 ## 6. End to end with a real app
 
-- [ ] 6.1 Opt Launchbay Runner in and make one native release. Then publish a
+- [x] 6.1 Opt Launchbay Runner in and make one native release. Then publish a
       JavaScript-only change as an update to a scratch static server. The
       installed Runner shows the change after one relaunch, and a deliberately
       broken update rolls back after one failed launch. Record it in the
