@@ -1,6 +1,6 @@
 {
   "name": "basalt-updates",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "JavaScript updates for a packaged Basalt app: check for, download and stage a newer signed bundle, which runs at the next launch. macOS today; Linux and Windows refuse until they have a packaged release.",
   "keywords": [
     "react-native",
@@ -39,6 +39,6 @@
     "react-native": "*"
   },
   "dependencies": {
-    "basalt-core": "0.2.16"
+    "basalt-core": "0.2.17"
   }
 }
