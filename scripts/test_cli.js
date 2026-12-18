@@ -18,6 +18,7 @@
 'use strict';
 
 const assert = require('node:assert');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -79,11 +80,12 @@ function target(platform) {
   };
 }
 
-test('every platform package contributes its run command, and macOS package and sign commands too', () => {
+test('every platform package contributes its run command, and macOS its packaging, signing and update commands too', () => {
   for (const [platform, configPath] of Object.entries(CONFIGS)) {
     const config = require(configPath);
-    // package-macos and sign-macos exist only where packaging is written; see cli/releaseMacos.ts.
-    const expected = platform === 'macos' ? 3 : 1;
+    // package-macos, sign-macos, update-keys and publish-update exist only where
+    // packaging is written; see cli/releaseMacos.ts and cli/publishUpdate.ts.
+    const expected = platform === 'macos' ? 5 : 1;
     assert.equal(config.commands.length, expected, `${platform} should export ${expected} command(s)`);
 
     const command = config.commands[0];
@@ -1822,6 +1824,101 @@ test('half an update opt-in stops packaging and says which half is missing', () 
   assert.ok(!fs.existsSync(path.join(dir, 'app.identity.json')), 'nothing written for a refused opt-in');
 });
 
+const publishUpdate = require(path.join(DIST, 'cli/publishUpdate.js'));
+const updateSignature = require(path.join(DIST, 'cli/updateSignature.js'));
+
+test('update-keys writes a private key that signs what its printed public key verifies', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-keys-'));
+  const keyPath = path.join(dir, 'nested', 'app.pem');
+  const {publicKey} = publishUpdate.makeUpdateKeys(keyPath);
+  assert.strictEqual(fs.statSync(keyPath).mode & 0o777, 0o600, 'the private key is readable by its owner only');
+  assert.strictEqual(Buffer.from(publicKey, 'base64').length, 32);
+
+  const message = Buffer.from('basalt-update 1\n');
+  const signature = crypto.sign(null, message, crypto.createPrivateKey(fs.readFileSync(keyPath, 'utf8')));
+  const raw = crypto.createPublicKey({
+    key: {kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKey, 'base64').toString('base64url')},
+    format: 'jwk',
+  });
+  assert.ok(crypto.verify(null, message, raw, signature));
+});
+
+test('update-keys never overwrites a key', () => {
+  const keyPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-keys-')), 'app.pem');
+  publishUpdate.makeUpdateKeys(keyPath);
+  const before = fs.readFileSync(keyPath, 'utf8');
+  assert.throws(() => publishUpdate.makeUpdateKeys(keyPath), /already exists/);
+  assert.strictEqual(fs.readFileSync(keyPath, 'utf8'), before);
+});
+
+/** A bundle directory as Metro leaves it: the bundle, an asset, and an Expo config. */
+function bundleDirWith() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-bundle-'));
+  fs.writeFileSync(path.join(dir, 'main.jsbundle.js'), 'globalThis.x = 1;\n');
+  fs.mkdirSync(path.join(dir, 'assets', 'images'), {recursive: true});
+  fs.writeFileSync(path.join(dir, 'assets', 'images', 'logo.png'), 'png bytes');
+  fs.writeFileSync(path.join(dir, 'app.config.json'), '{}');
+  return dir;
+}
+
+test("publish-update names the packaged app's runtime, signs every file, and writes them flat", () => {
+  const app = runtimeApp();
+  const keyPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-keys-')), 'app.pem');
+  const {publicKey} = publishUpdate.makeUpdateKeys(keyPath);
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-updates-out-'));
+  const runtime = desktop.runtimeFingerprint(app, 'macos');
+
+  const manifest = publishUpdate.writeUpdate({
+    bundleDir: bundleDirWith(),
+    outDir: out,
+    desktop: 'macos',
+    runtime,
+    privateKeyPem: fs.readFileSync(keyPath, 'utf8'),
+    publicKey,
+  });
+
+  // The packaged app records the same fingerprint, so it takes this update.
+  assert.strictEqual(manifest.runtime, runtime);
+  const written = JSON.parse(fs.readFileSync(path.join(out, `macos-${runtime}.json`), 'utf8'));
+  assert.deepStrictEqual(written, manifest);
+  assert.deepStrictEqual(manifest.files.map(f => f.path), ['app.config.json', 'assets/images/logo.png', 'main.jsbundle.js']);
+
+  // Flat, so a GitHub release can host them, and each the file it names.
+  for (const file of manifest.files) {
+    assert.ok(!file.url.includes('/'), `${file.url} is flat`);
+    assert.strictEqual(updateSignature.sha512Hex(fs.readFileSync(path.join(out, file.url))), file.sha512);
+  }
+
+  // The signature covers the message the host rebuilds (the host's verifier is
+  // checked against this signer in native/tests/test_update_manifest.cpp).
+  const {signature, ...unsigned} = manifest;
+  const raw = crypto.createPublicKey({
+    key: {kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKey, 'base64').toString('base64url')},
+    format: 'jwk',
+  });
+  assert.ok(crypto.verify(null, updateSignature.updateMessage(unsigned), raw, Buffer.from(signature, 'base64')));
+});
+
+test("publish-update refuses a key that doesn't match the app's and writes nothing", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-keys-'));
+  publishUpdate.makeUpdateKeys(path.join(dir, 'a.pem'));
+  const {publicKey: other} = publishUpdate.makeUpdateKeys(path.join(dir, 'b.pem'));
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'basalt-updates-out-')), 'out');
+  assert.throws(
+    () =>
+      publishUpdate.writeUpdate({
+        bundleDir: bundleDirWith(),
+        outDir: out,
+        desktop: 'macos',
+        runtime: 'r',
+        privateKeyPem: fs.readFileSync(path.join(dir, 'a.pem'), 'utf8'),
+        publicKey: other,
+      }),
+    /doesn't match the publicKey/,
+  );
+  assert.ok(!fs.existsSync(out), 'nothing written');
+});
+
 test("otool's listing is read as dependencies, not counting a library's own id", () => {
   const listing = [
     '/x/lib/libglog.1.dylib:',
@@ -1865,9 +1962,15 @@ test('basalt.resources cannot write outside the app', () => {
   assert.ok(fs.existsSync(path.join(resourcesDir, 'bin', 'tool')));
 });
 
-test('package-macos and sign-macos are registered beside run-macos', () => {
+test('package-macos, sign-macos and the update commands are registered beside run-macos', () => {
   const config = require(path.join(REPO, 'packages/basalt-appkit/react-native.config.js'));
-  assert.deepStrictEqual(config.commands.map(c => c.name), ['run-macos', 'package-macos', 'sign-macos <app>']);
+  assert.deepStrictEqual(config.commands.map(c => c.name), [
+    'run-macos',
+    'package-macos',
+    'sign-macos <app>',
+    'update-keys',
+    'publish-update',
+  ]);
 });
 
 test("an Expo app's macos.bundleIdentifier is the identifier, ahead of the phone's", () => {

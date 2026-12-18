@@ -240,6 +240,30 @@ to download, an AppImage or a Flatpak on Linux and an installer or MSIX on
 Windows. Tracked in
 [`docs/backlog/ecosystem.md`](https://github.com/vincentvella/basalt/blob/main/docs/backlog/ecosystem.md).
 
+## `react-native update-keys`, `publish-update`
+
+[JavaScript updates](/docs/reference/updates), for macOS apps.
+
+```bash
+npx react-native update-keys
+npx react-native publish-update
+```
+
+`update-keys` writes an Ed25519 key pair for the app: the private key to
+`~/.config/basalt/update-keys/<identifier>.pem` (never over an existing file),
+and prints the public key with the `app.json` lines to add.
+
+`publish-update` bundles the app as `package-macos` does, signs it, and writes
+the update to a directory: the manifest, `macos-<runtime>.json`, and one flat
+file per bundle file and asset. It uploads nothing. A key that doesn't match
+`basalt.updates.publicKey` stops it before it bundles.
+
+| option | |
+| --- | --- |
+| `--key <path>` | the private key; else `BASALT_UPDATE_KEY`, else where `update-keys` put it |
+| `--out <path>` | where the update goes; `build/updates` by default |
+| `--entry-file <path>` | the entry point; else `package.json`'s `main` |
+
 ## `basalt-bundle`
 
 For apps that cannot use React Native's CLI. An Expo app has `expo` as its CLI,

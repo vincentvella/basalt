@@ -11,6 +11,7 @@
     "drag-and-drop",
     "keyboard",
     "subprocess",
-    "notifications"
+    "notifications",
+    "updates"
   ]
 }

@@ -1,0 +1,105 @@
+---
+title: JavaScript updates
+---
+```bash
+npm install basalt-updates
+```
+
+Most changes to an app are JavaScript. A JavaScript update ships one without a
+new release: the packaged app downloads a newer bundle, checks it, and runs it at
+its next launch. The native code stays exactly what was signed and installed.
+
+**macOS only, for now.** An update replaces the bundle a packaged app shipped
+with, and only macOS has a packaged release (`package-macos`). On Linux and
+Windows the host runs `build/main.jsbundle.js` from the project, so there,
+`checkForUpdate()` fails and says why.
+
+## How an update is trusted
+
+An update lives outside the signed app, so the operating system's checks
+(code signing, notarization) don't cover it. The host checks it instead, before
+running any of it, **on every launch**:
+
+- it is signed by the app's own key, whose public half is inside the signed app;
+- it was built for this app's native code (the runtime fingerprint packaging
+  records);
+- it was published after the app was packaged;
+- every file matches the digest that was signed.
+
+Anything that fails is deleted, and the app runs the bundle it shipped with. An
+update that doesn't get as far as rendering is abandoned at the next launch, and
+not fetched again.
+
+## Opting in
+
+1. Make the app's key pair. The private key is written outside the project:
+
+   ```bash
+   npx react-native update-keys
+   ```
+
+2. Add the address updates will be served from, and the public key it printed,
+   to `app.json` ([`basalt.updates`](/docs/reference/app-json#basaltupdates)):
+
+   ```json
+   {"basalt": {"updates": {"url": "https://github.com/you/app/releases/latest/download", "publicKey": "…"}}}
+   ```
+
+3. Make one native release with them, `package-macos` as usual. Apps installed
+   before this one never look for updates.
+
+## Checking for updates
+
+Nothing happens until the app asks. Once at launch is usual:
+
+```js
+import {checkForUpdate, fetchUpdate} from 'basalt-updates';
+
+checkForUpdate()
+  .then(check => (check.available ? fetchUpdate() : null))
+  .catch(error => console.warn('updates:', error.message));
+```
+
+| | |
+| --- | --- |
+| `checkForUpdate()` | `{available: true, update}`, or `{available: false, reason}`; fetches only the manifest |
+| `fetchUpdate()` | downloads, verifies and stages the update for the next launch; throws, staging nothing, if a file doesn't arrive whole |
+| `currentUpdate()` | the running update's `{id, published}`, or `null` for the bundle the app shipped with |
+
+## Publishing an update
+
+```bash
+npx react-native publish-update
+```
+
+It bundles the app as `package-macos` does, signs it, and writes the update to
+`build/updates`: a manifest named `macos-<runtime>.json` and one file per bundle
+file and asset. Upload them all to the address in `app.json`. Every file name is
+flat, so a GitHub release works: create one with the files attached, and its
+`latest/download/` address serves them.
+
+The manifest is named for the runtime, so an app only ever sees updates built
+for its own native code. Apps on older native code find no manifest and keep
+what they have.
+
+## When it has to be a native release
+
+An update can't change native code. These change the runtime fingerprint, and
+need `package-macos`:
+
+- upgrading React Native or Basalt;
+- adding or upgrading a capability package, or a native module (Expo's included);
+- editing an app's own `modules/*/native/` code.
+
+Neither can an update change what the app *is*: its name, identifier, URL
+schemes, icon, or its update address and key, which are read from the signed app.
+
+## Keeping the key
+
+Anyone with the private key can ship code to every installed copy of the app.
+Keep it out of git and back it up: `update-keys` writes it to
+`~/.config/basalt/update-keys/<identifier>.pem` unless told otherwise.
+`publish-update` reads it from there, from `--key`, or from `BASALT_UPDATE_KEY`.
+
+Changing the key needs a native release, because the public key is inside the
+signed app. A leaked key is retired the same way: a release with a new one.

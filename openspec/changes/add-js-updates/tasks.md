@@ -90,19 +90,20 @@
 
 ## 5. Publishing
 
-- [ ] 5.1 `update-keys` command: writes an Ed25519 key pair and prints the
+- [x] 5.1 `update-keys` command: writes an Ed25519 key pair and prints the
       public key and the `app.json` lines to add. Done when
       `scripts/test_cli.js` checks that the printed key verifies a signature
       made with the written private key.
-- [ ] 5.2 `publish-update --desktop <d> --key <path> --out <dir>`:
+- [x] 5.2 `publish-update --desktop <d> --key <path> --out <dir>`:
       - bundles as packaging does;
       - writes the flat files and `<desktop>-<runtime>.json`;
       - refuses a key that doesn't match the app's declared public key.
 
       Done when `scripts/test_cli.js` covers that the manifest's runtime equals
-      the packaged app's, the signature verifies with core's verifier, and a
-      mismatched key writes nothing.
-- [ ] 5.3 Docs: a "JavaScript updates" page under `website/content/docs/`
+      the packaged app's, the signature verifies over the message the host
+      rebuilds (core's verifier accepts this signer's output: 1.3's fixture),
+      and a mismatched key writes nothing.
+- [x] 5.3 Docs: a "JavaScript updates" page under `website/content/docs/`
       covering:
       - opting in;
       - publishing, including hosting on a GitHub release's `latest/download/`;
