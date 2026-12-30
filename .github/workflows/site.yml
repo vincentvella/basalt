@@ -81,8 +81,12 @@ jobs:
             echo "$path $code"
             [ "$code" = 200 ] || exit 1
           done
-          # A page whose canonical is another page drops out of Google.
+          # A page whose canonical is another page drops out of Google. Retried,
+          # because the old page can still be served just after a deploy.
           for path in /docs/getting-started /contributing/ARCHITECTURE; do
-            curl -s "https://basaltjs.dev$path" | grep -qF "rel=\"canonical\" href=\"https://basaltjs.dev$path\"" \
-              || { echo "$path: wrong canonical"; exit 1; }
+            for try in 1 2 3 4 5 6; do
+              curl -s "https://basaltjs.dev$path" | grep -qF "rel=\"canonical\" href=\"https://basaltjs.dev$path\"" && continue 2
+              sleep 10
+            done
+            echo "$path: wrong canonical"; exit 1
           done
