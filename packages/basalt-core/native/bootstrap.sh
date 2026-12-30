@@ -159,21 +159,24 @@ HERMES_VERSION="${HERMES_VERSION%% *}"
 # seconds, which is the same bargain as the folly and Hermes downloads below.
 if [ "$RN_LAYOUT" = installed ] && [ ! -d "$RN_PKG/ReactCxxPlatform" ]; then
   CXX_PLATFORM="$TP/ReactCxxPlatform"
+  # react-native-tvos numbers its releases on top of React Native's: 0.86.3-0 is
+  # 0.86.3, which is the tag that has this directory.
+  RN_TAG="v$(printf '%s' "$RN_VERSION" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)-[0-9]+$/\1/')"
 
   if [ ! -f "$CXX_PLATFORM/.version" ] || \
      [ "$(cat "$CXX_PLATFORM/.version" 2>/dev/null)" != "$RN_VERSION" ]; then
     log "fetching ReactCxxPlatform for React Native $RN_VERSION"
     rm -rf "$CXX_PLATFORM" "$TP/.rn-sparse"
     git clone -q --depth 1 --filter=blob:none --sparse \
-      --branch "v$RN_VERSION" https://github.com/facebook/react-native \
-      "$TP/.rn-sparse" 2>/dev/null || die "no React Native tag v$RN_VERSION on GitHub.
+      --branch "$RN_TAG" https://github.com/facebook/react-native \
+      "$TP/.rn-sparse" 2>/dev/null || die "no React Native tag $RN_TAG on GitHub.
   ReactCxxPlatform is not in the npm package, so it has to come from the tag
   matching your react-native, and there is no such tag. See
   docs/PORTING.md."
     (cd "$TP/.rn-sparse" && git sparse-checkout set --no-cone \
       packages/react-native/ReactCxxPlatform >/dev/null)
     [ -d "$TP/.rn-sparse/packages/react-native/ReactCxxPlatform" ] \
-      || die "tag v$RN_VERSION has no ReactCxxPlatform"
+      || die "tag $RN_TAG has no ReactCxxPlatform"
     mv "$TP/.rn-sparse/packages/react-native/ReactCxxPlatform" "$CXX_PLATFORM"
     rm -rf "$TP/.rn-sparse"
     echo "$RN_VERSION" > "$CXX_PLATFORM/.version"
