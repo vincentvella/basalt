@@ -645,6 +645,28 @@ it is skipped, and because nothing is scheduled for it, it is deliberately not
 in `core/TestSettle.h`'s list; `scripts/test_harness.py` records that with its
 reason.
 
+### Running a macOS app unseen, and driving it
+
+Everything above is scripted before launch. `BASALT_CONTROL=<path>` drives a
+running app instead, over a unix socket: one JSON request per line, one answer
+per line. `BASALT_BACKGROUND=1` keeps that app off screen and never activates
+it, so a run takes neither the focus nor the pointer from whoever is using the
+machine. `AppKitBackground.h` lists the requests.
+
+```bash
+BASALT_BACKGROUND=1 BASALT_CONTROL=/tmp/app.sock basalt_appkit main.jsbundle.js main &
+echo '{"do":"click","x":120,"y":205}' | nc -U /tmp/app.sock
+```
+
+What it cannot reach: the window server (so whether a click would have reached
+this window at all), hover, scrolling, double and secondary clicks, and anything
+that opens a menu, which background mode answers as dismissed unless
+`BASALT_TEST_MENU` chose an entry. An alert or a file panel opens unseen and
+waits; answer it with `BASALT_TEST_DIALOG` or `BASALT_TEST_FILE_DIALOG`.
+`AppState` never leaves its initial value, as the app is never activated. The
+clipboard is still the real one, so Cmd+C and Cmd+X replace what the person
+using the machine had copied. macOS only so far.
+
 A popup menu is the second thing an automated run cannot get past, and for a
 sharper reason than a dialog: on macOS `popUpMenuPositioningItem` runs the
 menu's own tracking loop on the main thread, so a menu nobody dismisses stops

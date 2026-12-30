@@ -42,6 +42,7 @@
 
 #include "AppKitSkiaPeer.h"
 
+#import "AppKitSnapshot.h"
 #import "RnAppKitView.h"
 
 #import <AppKit/AppKit.h>
@@ -53,6 +54,7 @@
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdocumentation"
+#include "RNDawnContext.h"
 #include "RNSkManager.h"
 #include "RNSkView.h"
 #include "RNSkWindowSurface.h"
@@ -98,6 +100,8 @@ struct Canvas {
   // work and a visible flicker on every unrelated prop change.
   int width = 0;
   int height = 0;
+  // A picture of the canvas over its layer, only while a snapshot is rendered.
+  CALayer *overlay = nil;
 };
 
 std::unordered_map<facebook::react::Tag, Canvas> &canvases() {
@@ -134,6 +138,48 @@ bool canPresentNow() {
   return [[NSThread currentThread] isMainThread] && !NSApplication.sharedApplication.isHidden;
 }
 
+// RnAppKitSnapshotOverlays. The picture is rendered afresh rather than read off
+// the swapchain, which has nothing to read once a frame is presented.
+void showSnapshotOverlays(bool showing) {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (auto &entry : canvases()) {
+    Canvas &canvas = entry.second;
+    [canvas.overlay removeFromSuperlayer];
+    canvas.overlay = nil;
+    if (!showing || canvas.surface == nullptr || !canvas.surface->isAttached()) {
+      continue;
+    }
+    sk_sp<SkImage> image = canvas.view->makeImageSnapshot(nullptr);
+    image = image == nullptr
+        ? nullptr
+        : RNSkia::DawnContext::getInstance().MakeRasterImage(image);
+    if (image == nullptr) {
+      LOG(WARNING) << "SkiaView tag " << entry.first << " could not be read for a snapshot";
+      continue;
+    }
+    const SkImageInfo info = SkImageInfo::Make(
+        image->width(), image->height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    NSMutableData *pixels = [NSMutableData dataWithLength:info.computeMinByteSize()];
+    if (!image->readPixels(nullptr, info, pixels.mutableBytes, info.minRowBytes(), 0, 0)) {
+      continue;
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef picture = CGImageCreate(info.width(), info.height(), 8, 32, info.minRowBytes(),
+                                       space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast,
+                                       provider, nullptr, false, kCGRenderingIntentDefault);
+    canvas.overlay = [CALayer layer];
+    canvas.overlay.frame = canvas.layer.frame;
+    canvas.overlay.contents = (__bridge id)picture;
+    [canvas.layer.superlayer insertSublayer:canvas.overlay above:canvas.layer];
+    CGImageRelease(picture);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+  }
+  [CATransaction commit];
+}
+
 } // namespace
 
 bool applySkiaCanvas(RnAppKitView *view, const facebook::react::ShadowView &shadowView) {
@@ -159,6 +205,7 @@ bool applySkiaCanvas(RnAppKitView *view, const facebook::react::ShadowView &shad
 
   auto &canvas = canvases()[tag];
   if (canvas.view == nullptr) {
+    RnAppKitSnapshotOverlays = showSnapshotOverlays;
     canvas.layer = [CAMetalLayer layer];
     canvas.surface = std::make_shared<RNSkia::RNSkWindowSurface>();
     canvas.surface->setCanPresent(canPresentNow);
@@ -263,6 +310,7 @@ void forgetSkiaCanvas(facebook::react::Tag tag) {
   if (canvas.surface != nullptr) {
     canvas.surface->detach();
   }
+  [canvas.overlay removeFromSuperlayer];
   [canvas.layer removeFromSuperlayer];
   canvases().erase(it);
 }

@@ -3937,6 +3937,14 @@ static NSString *RnAppKitBlendFilterNamed(NSString *keyword) {
   [super scrollWheel:event];
 }
 
+// AppKit spends a click in a window that is not key on focusing it, and asks
+// here whether to deliver it as well. It asks in an app that is not active even
+// when the window says it is key, which is what a background one says always;
+// see AppKitBackground.mm. For any other window this is NSView's own answer.
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  return self.window.isKeyWindow;
+}
+
 - (void)mouseDown:(NSEvent *)event {
   [self forwardMouse:event kind:'d'];
 }

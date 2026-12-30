@@ -18,4 +18,9 @@
 // assembles a layer tree during a display cycle and a view with no window never
 // has one.
 bool RnAppKitWriteSnapshot(RnAppKitView *root, NSString *path);
+
+// Called with true before a snapshot is rendered and false after it. For
+// whatever draws through a CAMetalLayer, which `renderInContext:` leaves blank:
+// basalt-skia's canvases put a picture of themselves over the layer meanwhile.
+extern void (*RnAppKitSnapshotOverlays)(bool showing);
 #endif
