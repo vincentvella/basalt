@@ -189,6 +189,11 @@ static void RnApplyEditorColours(NSTextView *_Nullable editor,
 @end
 
 @implementation RnAppKitTextView
+// As RnAppKitView's, and for its reason. An NSTextField says yes by itself.
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  return self.window.isKeyWindow || [super acceptsFirstMouse:event];
+}
+
 - (NSMenu *)menuForEvent:(NSEvent *)event {
   // `contextMenuHidden`: nil is how a view says it has no context menu, and
   // AppKit then offers none rather than falling back to a default.

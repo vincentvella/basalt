@@ -18,6 +18,8 @@
 // because these views draw nothing themselves: every prop the view layer
 // supports is a CALayer property, so `renderInContext:` is what actually
 // exercises the code under test.
+void (*RnAppKitSnapshotOverlays)(bool showing) = nullptr;
+
 bool RnAppKitWriteSnapshot(RnAppKitView *root, NSString *path) {
   // AppKit has to be woken up before it will render: a view outside a running
   // application draws nothing, and does so silently.
@@ -68,7 +70,13 @@ bool RnAppKitWriteSnapshot(RnAppKitView *root, NSString *path) {
   CGContextTranslateCTM(context, 0, (CGFloat)height);
   CGContextScaleCTM(context, 1, -1);
 
+  if (RnAppKitSnapshotOverlays != nullptr) {
+    RnAppKitSnapshotOverlays(true);
+  }
   [root.layer renderInContext:context];
+  if (RnAppKitSnapshotOverlays != nullptr) {
+    RnAppKitSnapshotOverlays(false);
+  }
 
   CGImageRef image = CGBitmapContextCreateImage(context);
   CGContextRelease(context);

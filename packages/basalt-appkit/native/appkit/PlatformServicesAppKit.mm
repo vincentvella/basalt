@@ -7,6 +7,9 @@
 #include <cstdint>
 #include <vector>
 
+#import "AppKitAppWindow.h"
+#import "AppKitBackground.h"
+
 #import <Cocoa/Cocoa.h>
 // UTType, which is what a file panel's filters are now that
 // `allowedFileTypes` -- which took the bare extensions a caller gives -- is
@@ -327,7 +330,7 @@ void showFileDialog(const FileDialogRequest &request, FileDialogCallback onDone)
       // A sheet where there is a window, for the same reason the alert is one:
       // `runModal` spins its own run loop on the main thread and holds every
       // mount transaction, timer and animation frame until somebody chooses.
-      NSWindow *window = NSApp.keyWindow != nil ? NSApp.keyWindow : NSApp.mainWindow;
+      NSWindow *window = basalt::appWindow();
       if (window != nil) {
         [panel beginSheetModalForWindow:window
                       completionHandler:^(NSModalResponse response) {
@@ -454,7 +457,10 @@ void showMenu(const MenuRequest &request, MenuCallback onChosen) {
   // which would deadlock the runtime if it happened on the JavaScript one.
   dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {
-      NSWindow *window = NSApp.keyWindow != nil ? NSApp.keyWindow : NSApp.mainWindow;
+      // None in the background: a menu opens at the pointer, on screen, and
+      // holds the main thread until somebody dismisses it. BASALT_TEST_MENU
+      // answers one before it gets here.
+      NSWindow *window = basalt::backgroundMode() ? nil : basalt::appWindow();
       NSView *anchor = window.contentView;
       if (anchor == nil) {
         onChosen(-1);
@@ -559,7 +565,7 @@ void showAlert(const AlertRequest &request, AlertCallback onButton) {
       // what the GTK side's `gtk_alert_dialog_choose` does.
       // `?:` with an omitted middle is a GNU extension, and this project
       // builds with -Werror.
-      NSWindow *window = NSApp.keyWindow != nil ? NSApp.keyWindow : NSApp.mainWindow;
+      NSWindow *window = basalt::appWindow();
       if (window != nil) {
         [alert beginSheetModalForWindow:window
                       completionHandler:^(NSModalResponse response) {

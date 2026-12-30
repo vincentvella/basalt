@@ -77,6 +77,7 @@
 #include "ColorScheme.h"
 #include "DragAndDrop.h"
 
+#import "AppKitBackground.h"
 #import "AppKitDropTarget.h"
 #import "AppKitTitleBar.h"
 #import "AppKitWindowModule.h"
@@ -1059,12 +1060,10 @@ HostWindow *createHostWindow(facebook::react::SurfaceId surfaceId,
   HostWindow *made = owned.get();
   made->surfaceId = surfaceId;
 
-  made->window = [[NSWindow alloc]
-      initWithContentRect:NSMakeRect(0, 0, width, height)
-                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                          NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-                  backing:NSBackingStoreBuffered
-                    defer:NO];
+  made->window = basalt::makeAppWindow(NSMakeRect(0, 0, width, height),
+                                       NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                           NSWindowStyleMaskMiniaturizable |
+                                           NSWindowStyleMaskResizable);
   made->window.title = title;
   made->window.delegate = delegate;
   // Released when closed would free the window out from under this record. The
@@ -1133,7 +1132,7 @@ facebook::react::SurfaceId openHostWindow(const NewWindowOptions &options) {
                                   windowRootProps(options, surfaceId),
                                   constraintsFor(width, height),
                                   layoutContextFor(made->scaleFactor));
-    [made->window makeKeyAndOrderFront:nil];
+    basalt::showAppWindow(made->window);
     // Prime this window's bounds the way the main window's are primed at
     // startup. Without it the app inside it renders once against zeroes and is
     // corrected only when somebody drags it, which for a window that is never
@@ -1263,8 +1262,19 @@ int main(int argc, const char *argv[]) {
     // Before anything installs the runtime. See core/ExpoModules.h.
     basalt::loadExpoAppConfigBeside(gHost.bundlePath);
 
-    [NSApplication sharedApplication];
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    basalt::createApplication();
+    // Prohibited rather than Accessory: an accessory app is still activated by a
+    // click in its window, and that takes the focus from whoever has it.
+    [NSApp setActivationPolicy:basalt::backgroundMode()
+               ? NSApplicationActivationPolicyProhibited
+               : NSApplicationActivationPolicyRegular];
+    if (basalt::backgroundMode()) {
+      // An app with nothing on screen is one App Nap slows down. Held for good.
+      static id awake = [NSProcessInfo.processInfo
+          beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+                            reason:@"BASALT_BACKGROUND"];
+      (void)awake;
+    }
     installMainMenu();
 
     RnAppKitHostDelegate *delegate = [[RnAppKitHostDelegate alloc] init];
@@ -1469,8 +1479,10 @@ int main(int argc, const char *argv[]) {
           gHost.moduleName.empty() ? " (no module; raw Fabric script)" : " for module ",
           gHost.moduleName.c_str());
 
-    [gHost.main().window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    basalt::showAppWindow(gHost.main().window);
+    if (!basalt::backgroundMode()) {
+      [NSApp activateIgnoringOtherApps:YES];
+    }
     // Prime the bounds cache, which `getBounds()` answers from: without this an
     // app's first render sees a window of no size, and only a later resize
     // corrects it. See core/WindowBoundsCache.cpp.
@@ -1521,6 +1533,26 @@ int main(int argc, const char *argv[]) {
                                               return nil;
                                             }
 
+                                            // A Command shortcut the focused
+                                            // view, or one around it, declares.
+                                            // Before the menu bar, which would
+                                            // otherwise take Cmd+Z for its own
+                                            // Undo as soon as a click focused
+                                            // anything. A text field is not an
+                                            // RnAppKitView and keeps its undo.
+                                            NSResponder *const responder =
+                                                event.window.firstResponder;
+                                            if (command &&
+                                                [responder isKindOfClass:[RnAppKitView class]]) {
+                                              RnAppKitView *const focused =
+                                                  (RnAppKitView *)responder;
+                                              if ([[focused rnFocusHandlerForTree]
+                                                          rnView:focused
+                                                      handlesKey:event]) {
+                                                return nil;
+                                              }
+                                            }
+
                                             // An app's declared shortcut, when
                                             // the responder chain will not
                                             // deliver it.
@@ -1560,6 +1592,16 @@ int main(int argc, const char *argv[]) {
                        NSLog(@"--- committing tree 2 from JS ---");
                        callRenderFunction(2);
                      });
+    }
+
+    // Fatal, because an app in the background with no way to reach it is one
+    // nobody would know was still running.
+    if (!basalt::startControlChannelIfRequested([](SurfaceId surfaceId) -> RnAppKitView * {
+          HostWindow *window = gHost.windowFor(surfaceId);
+          return window == nullptr ? nil : window->root;
+        })) {
+      shutdown();
+      return 1;
     }
 
     // One clock for every instrument below, rather than one each.

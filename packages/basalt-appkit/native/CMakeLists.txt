@@ -220,6 +220,8 @@ if(TARGET basalt_core)
     # core/DragAndDrop.h for the model the three hosts share.
     appkit/AppKitDropTarget.mm
     appkit/AppKitTitleBar.mm
+    # BASALT_BACKGROUND and BASALT_CONTROL: running unseen, and being driven.
+    appkit/AppKitBackground.mm
     # A window's size, position and full-screen state; see core/WindowControl.h.
     appkit/AppKitWindowControl.mm
     # The application menu; see core/MenuModel.h for why the three differ.
@@ -333,6 +335,7 @@ if(TARGET basalt_core)
     appkit/AppKitTouchDispatcher.mm
     tests/test_appkit_input.mm
     tests/test_appkit_key_events.mm
+    tests/test_appkit_background.mm
     # <TextInput>'s controlled-value loop, through real mutations.
     tests/test_appkit_textinput.mm
     # <ScrollView>'s props, as far as they reach without a window: the manager
