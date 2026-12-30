@@ -3,8 +3,7 @@
 //   swift scripts/ax_click_type.swift <pid> <label> <text>
 //
 // The element is found by its accessibility label, by pid (see ax_press.swift
-// for why not System Events), and clicked with a CGEvent at its centre -- a
-// real click, because what this checks is which native view AppKit delivers it
+// for why not System Events), and clicked with a CGEvent -- a real click, because what this checks is which native view AppKit delivers it
 // to. The text then goes in as keyboard events. Prints the role of whatever has
 // keyboard focus after the click; exits 2 without accessibility permission.
 import AppKit
@@ -52,7 +51,9 @@ var origin = CGPoint.zero
 var size = CGSize.zero
 AXValueGetValue(attribute(field, kAXPositionAttribute) as! AXValue, .cgPoint, &origin)
 AXValueGetValue(attribute(field, kAXSizeAttribute) as! AXValue, .cgSize, &size)
-let centre = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+// Near the leading edge, because macOS puts its own dialogs in the middle of the
+// screen: on CI one lay over the field's centre and took every click.
+let point = CGPoint(x: origin.x + min(20, size.width / 2), y: origin.y + size.height / 2)
 
 func focusedRole() -> String {
   attribute(app, kAXFocusedUIElementAttribute).map { attribute($0 as! AXUIElement, kAXRoleAttribute) as? String ?? "?" } ?? "none"
@@ -73,7 +74,7 @@ for attempt in 1...5 {
   }
   usleep(200_000)
   for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: centre, mouseButton: .left)?.post(tap: .cghidEventTap)
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
     usleep(80_000)
   }
   usleep(300_000)
