@@ -182,6 +182,24 @@ include_directories(
         ${REACT_COMMON_DIR}/react/utils/platform/cxx
         ${REACT_COMMON_DIR}/runtimeexecutor/platform/cxx)
 
+# On macOS, Hermes' copy of jsi is the only one.
+#
+# React Native builds jsi as a shared library, and libhermesvm carries a copy
+# of its own. ELF merges the two when the app loads; macOS binds each library to
+# its own, so `jsi::JSError` is two unrelated types there. An error Hermes threw
+# then slipped past every `catch (jsi::JSError &)` in React Native and reached
+# JavaScript's error handler as "Non-JS exception", its stack lost to the
+# message.
+#
+# Nothing is lost: what libhermesvm does not export is JSIDynamic, compiled
+# below, and jsi::FileBuffer, which nothing uses.
+if(APPLE)
+  list(REMOVE_ITEM RN_CORE_SUBDIRS jsi)
+  add_library(jsi INTERFACE)
+  target_include_directories(jsi INTERFACE ${REACT_COMMON_DIR}/jsi)
+  target_link_libraries(jsi INTERFACE hermes-engine::hermesvm folly_runtime glog)
+endif()
+
 set(RN_SKIPPED_SUBDIRS)
 foreach(subdir ${RN_CORE_SUBDIRS})
   add_react_common_subdir(${subdir})
