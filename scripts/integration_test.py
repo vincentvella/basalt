@@ -987,7 +987,8 @@ def bundle_app(build: Path, entry: str, dev: bool = False) -> Path:
     the demo has nothing listening for -- build it here rather than adding two
     more steps to every CI job that will not use them.
     """
-    bundled = build / f"{entry}.{PLATFORM}.jsbundle.js"
+    name = f"{entry}.dev" if dev else entry  # an app may be wanted both ways
+    bundled = build / f"{name}.{PLATFORM}.jsbundle.js"
     source = app_source(entry)
     # Older than the file it was built from means a scenario would silently test
     # the last version of the app rather than this one -- which is exactly what
@@ -1006,7 +1007,7 @@ def bundle_app(build: Path, entry: str, dev: bool = False) -> Path:
         "--dev" if dev else "--prod",
         "--platform", PLATFORM,
         "--entry", source.name,
-        "--out", f"{entry}.{PLATFORM}.jsbundle",
+        "--out", f"{name}.{PLATFORM}.jsbundle",
         "--build-dir", build.name,
     ]
     # Windows cannot exec a shell script, and answers an attempt with
@@ -2190,7 +2191,12 @@ def test_logbox(bundle: Path) -> None:
             "tapping the error toast did not open the inspector; no second "
             f"surface was started.\n{tree[-1500:]}"
         )
-    inspector = tree.split("--- LogBox ---", 1)[1]
+    behind, inspector = tree.split("--- LogBox ---", 1)
+
+    # A surface's root shares its registry with every view, so an inspector
+    # whose id is also a view's tag takes that view from the app as its root.
+    if "7x7" not in behind:
+        raise Failure(f"the inspector took a view from the app:\n{tree[:1500]}")
 
     # The inspector's own furniture, which nothing else in the tree has.
     for needle, why in (
@@ -2828,7 +2834,7 @@ def test_storage(bundle: Path) -> None:
             )
 
 
-def test_reanimated(bundle: Path) -> None:
+def test_reanimated(bundle: Path, dev: bool = False) -> None:
     """A worklet runs on the UI runtime, and what it computes reaches the view.
 
     The gap this closes is not a bug but a blind spot. Reanimated support is
@@ -2888,7 +2894,7 @@ def test_reanimated(bundle: Path) -> None:
     if "BASALT_REANIMATED" not in configured:
         raise Skipped("this host was built without Reanimated")
 
-    app = bundle_app(bundle.parent, "reanimated")
+    app = bundle_app(bundle.parent, "reanimated", dev=dev)
     host = packaged_host(bundle.parent)
 
     with tempfile.TemporaryDirectory() as directory:
@@ -2954,6 +2960,15 @@ def test_reanimated(bundle: Path) -> None:
             "Reanimated committed a frame and stopped.\n"
             f"It said {said!r}\n{tree}"
         )
+
+
+def test_reanimated_dev(bundle: Path) -> None:
+    """The same in a development bundle, where worklets asks for a build flag.
+
+    A production one never does, so a host built without the flags passed every
+    scenario here and then failed to load any screen an app was working on.
+    """
+    test_reanimated(bundle, dev=True)
 
 
 def test_expo_fetch(bundle: Path) -> None:
@@ -9443,6 +9458,7 @@ SCENARIOS = [
      test_storage),
     ("a worklet runs on the UI runtime and Reanimated commits what it computes",
      test_reanimated),
+    ("and does in a development bundle too", test_reanimated_dev),
     ("an Expo app's fetch works rather than naming a module it has not got", test_expo_fetch),
     ("ActivityIndicator, Switch, Modal and RefreshControl mount and answer",
      test_controls),

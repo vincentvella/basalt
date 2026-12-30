@@ -63,6 +63,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
+#include <limits>
 #include "AppearanceModule.h"
 #include "BlobModule.h"
 #include "CoreModules.h"
@@ -125,7 +126,11 @@ constexpr SurfaceId kSurfaceId = 1;
 // by AppRegistry under the name "LogBox", exactly as an app registers its own
 // component. Started over the app's when NativeLogBox.show() asks; see
 // core/LogBoxSurface.h.
-constexpr SurfaceId kLogBoxSurfaceId = 2;
+//
+// A surface's id shares the registry with every view's tag, and React numbers
+// views 2, 4, 6 and so on. So a surface's id is odd; at 2 the inspector took a
+// view of the app's for its root and was mounted inside itself.
+constexpr SurfaceId kLogBoxSurfaceId = std::numeric_limits<SurfaceId>::max();
 
 constexpr int kInitialWidth = 900;
 constexpr int kInitialHeight = 700;
@@ -2031,8 +2036,8 @@ namespace basalt {
 //
 // The surface id is allocated here rather than by JavaScript: it is Fabric's
 // number, the mounting manager keys its roots by it, and two windows racing to
-// pick one would be two windows sharing a root. Odd ids only, above the ones
-// this host reserves -- the app's surface is 1 and the error inspector's is 2.
+// pick one would be two windows sharing a root. Odd, after the app's own
+// at 1, for the reason kLogBoxSurfaceId gives.
 facebook::react::SurfaceId openHostWindow(const NewWindowOptions &options) {
   Host *host = gWindowHost;
   if (host == nullptr || host->application == nullptr || !host->surfaceStarted ||
@@ -2040,8 +2045,9 @@ facebook::react::SurfaceId openHostWindow(const NewWindowOptions &options) {
     return 0;
   }
 
-  static facebook::react::SurfaceId nextSurfaceId = kLogBoxSurfaceId + 1;
-  const facebook::react::SurfaceId surfaceId = nextSurfaceId++;
+  static facebook::react::SurfaceId nextSurfaceId = kSurfaceId + 2;
+  const facebook::react::SurfaceId surfaceId = nextSurfaceId;
+  nextSurfaceId += 2;
 
   const int width = static_cast<int>(options.width);
   const int height = static_cast<int>(options.height);
