@@ -2211,6 +2211,28 @@ def test_logbox(bundle: Path) -> None:
         )
 
 
+def test_uncaught_error(bundle: Path) -> None:
+    """An error nobody caught reaches ErrorUtils as itself, stack and all.
+
+    A crash reporter lives on that handler. On macOS it was handed "Non-JS
+    exception: ..." with the stack inside the message, because the host and
+    Hermes each had their own `jsi::JSError` and a throw from one was not a catch in the other.
+    """
+    app = bundle_app(bundle.parent, "uncaught")
+    env = dict(os.environ)
+    env["BASALT_QUIT_AFTER_MS"] = "3000"
+    result = run_host_process(
+        [str(HOST), str(app), "BasaltUncaught"],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=60,
+    )
+    _remember_output(result.stderr)
+    check_output(result.stderr, result.returncode)
+    for source in ("timer", "frame"):
+        expected = f"uncaught {source}: TypeError fatal=true stack=true"
+        if expected not in result.stderr:
+            raise Failure(f"expected '{expected}' in\n{result.stderr[-1500:]}")
+
+
 def test_initial_url(bundle: Path) -> None:
     """`Linking.getInitialURL()` answers with what the desktop launched the app
     with.
@@ -9405,6 +9427,7 @@ SCENARIOS = [
     ("pointerEvents decides what four taps land on", test_pointer_events),
     ("Tab reaches a Pressable, and Enter presses it", test_keyboard_focus),
     ("a console error opens LogBox's inspector", test_logbox),
+    ("an uncaught error reaches ErrorUtils with its type and stack", test_uncaught_error),
     ("Linking.getInitialURL answers with the URL the app was opened with",
      test_initial_url),
     ("Alert.alert shows a dialog and says which button was pressed", test_alert),
