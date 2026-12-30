@@ -34,6 +34,27 @@ string(JSON WORKLETS_VERSION GET "${WORKLETS_PACKAGE_JSON}" version)
 # For core/WorkletsModule.cpp, which builds against 0.10 (Expo SDK 57) as well.
 string(REGEX REPLACE "^[0-9]+\\.([0-9]+).*" "\\1" WORKLETS_MINOR "${WORKLETS_VERSION}")
 
+# The flags the package's own iOS and Android builds pass, from the same file.
+# Its JavaScript asks for one by name in development and a name that is not
+# here throws. Versions without the file ask for none.
+set(WORKLETS_FEATURE_FLAGS "")
+set(WORKLETS_FLAGS_FILE ${WORKLETS_DIR}/src/featureFlags/staticFlags.json)
+if(EXISTS ${WORKLETS_FLAGS_FILE})
+  file(READ ${WORKLETS_FLAGS_FILE} WORKLETS_FLAGS_JSON)
+  string(JSON WORKLETS_FLAG_COUNT LENGTH "${WORKLETS_FLAGS_JSON}")
+  math(EXPR WORKLETS_LAST_FLAG "${WORKLETS_FLAG_COUNT} - 1")
+  foreach(index RANGE ${WORKLETS_LAST_FLAG})
+    string(JSON flag MEMBER "${WORKLETS_FLAGS_JSON}" ${index})
+    string(JSON value GET "${WORKLETS_FLAGS_JSON}" ${flag})
+    # CMake reads a JSON boolean as ON or OFF; the C++ looks for "true".
+    if(value)
+      string(APPEND WORKLETS_FEATURE_FLAGS "[${flag}:true]")
+    else()
+      string(APPEND WORKLETS_FEATURE_FLAGS "[${flag}:false]")
+    endif()
+  endforeach()
+endif()
+
 file(GLOB_RECURSE WORKLETS_SRC CONFIGURE_DEPENDS ${WORKLETS_CPP_DIR}/worklets/*.cpp)
 
 add_library(worklets_core OBJECT ${WORKLETS_SRC})
@@ -64,7 +85,7 @@ target_compile_options(worklets_core PUBLIC
 target_compile_definitions(worklets_core PUBLIC
         WORKLETS_VERSION=${WORKLETS_VERSION}
         BASALT_WORKLETS_MINOR=${WORKLETS_MINOR}
-        WORKLETS_FEATURE_FLAGS=\"\")
+        "WORKLETS_FEATURE_FLAGS=\"${WORKLETS_FEATURE_FLAGS}\"")
 target_link_libraries(worklets_core folly_runtime glog hermes-engine::hermesvm)
 if(APPLE)
   # AsyncQueueImpl wraps each job in an autorelease pool on Apple platforms,
