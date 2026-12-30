@@ -14,11 +14,11 @@ const config = {
   async redirects() {
     return [
       // Both trees have a page people mean when they say "the docs".
-      { source: "/docs", destination: "/docs/intro", permanent: false },
+      { source: "/docs", destination: "/docs/intro", permanent: true },
       {
         source: "/contributing",
         destination: "/contributing/ARCHITECTURE",
-        permanent: false,
+        permanent: true,
       },
     ];
   },
