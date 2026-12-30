@@ -1521,6 +1521,26 @@ int main(int argc, const char *argv[]) {
                                               return nil;
                                             }
 
+                                            // A Command shortcut the focused
+                                            // view, or one around it, declares.
+                                            // Before the menu bar, which would
+                                            // otherwise take Cmd+Z for its own
+                                            // Undo as soon as a click focused
+                                            // anything. A text field is not an
+                                            // RnAppKitView and keeps its undo.
+                                            NSResponder *const responder =
+                                                event.window.firstResponder;
+                                            if (command &&
+                                                [responder isKindOfClass:[RnAppKitView class]]) {
+                                              RnAppKitView *const focused =
+                                                  (RnAppKitView *)responder;
+                                              if ([[focused rnFocusHandlerForTree]
+                                                          rnView:focused
+                                                      handlesKey:event]) {
+                                                return nil;
+                                              }
+                                            }
+
                                             // An app's declared shortcut, when
                                             // the responder chain will not
                                             // deliver it.

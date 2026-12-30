@@ -864,6 +864,8 @@ typedef NS_ENUM(NSInteger, RnAppKitBorderStyle) {
 
 // Set on the surface root. See RnAppKitFocusHandler.
 @property(nonatomic, weak, nullable) id<RnAppKitFocusHandler> rnFocusHandler;
+// The one that applies to this view: its own, or its nearest ancestor's.
+- (nullable id<RnAppKitFocusHandler>)rnFocusHandlerForTree;
 
 // The text field this view hosts, for <TextInput>.
 //
