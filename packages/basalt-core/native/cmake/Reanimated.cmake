@@ -33,6 +33,8 @@ endif()
 
 file(READ ${REANIMATED_DIR}/package.json REANIMATED_PACKAGE_JSON)
 string(JSON REANIMATED_VERSION GET "${REANIMATED_PACKAGE_JSON}" version)
+# For core/ReanimatedModule.cpp, which builds against 4.5 (Expo SDK 57) as well.
+string(REGEX REPLACE "^[0-9]+\\.([0-9]+).*" "\\1" REANIMATED_MINOR "${REANIMATED_VERSION}")
 
 # Reanimated's own codegen artifacts.
 #
@@ -116,6 +118,7 @@ target_compile_options(reanimated_core PRIVATE -w)
 target_compile_options(reanimated_core PUBLIC
         "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/core/ReanimatedCompat.h")
 target_compile_definitions(reanimated_core PUBLIC
-        REANIMATED_VERSION=${REANIMATED_VERSION})
+        REANIMATED_VERSION=${REANIMATED_VERSION}
+        BASALT_REANIMATED_MINOR=${REANIMATED_MINOR})
 
 message(STATUS "Reanimated from ${REANIMATED_DIR}")

@@ -52,9 +52,11 @@ class DesktopUIScheduler final : public worklets::UIScheduler,
   // wrapper over this. Before that, a platform inherited an implementation and
   // a platform that never overrode it compiled anyway -- which is how this
   // class came to be `final` and abstract at the same time.
+#if BASALT_WORKLETS_MINOR >= 13
   bool queryIsOnUIThread() const override {
     return isUiThread();
   }
+#endif
 
   void scheduleOnUI(std::function<void()> job) override {
     // Already on the UI thread: run it now rather than a frame later, which is
@@ -145,8 +147,21 @@ Value DesktopWorkletsModule::installTurboModule(Runtime &runtime,
       // omitted because basalt_core builds -Werror, and clang on Linux counts
       // a missing designated initializer where AppleClang does not -- so
       // leaving it out compiles on macOS and fails on Linux.
+#if BASALT_WORKLETS_MINOR >= 13
       .networkingBackend = nullptr,
+#endif
   });
+
+#if BASALT_WORKLETS_MINOR < 13
+  auto proxy = std::make_shared<worklets::WorkletsModuleProxy>(
+      runtime,
+      self.jsInvoker_,
+      uiScheduler,
+      []() -> bool { return std::this_thread::get_id() == javaScriptThread(); },
+      runtimeBindings,
+      worklets::BundleModeConfig{.enabled = false, .script = nullptr, .sourceURL = ""},
+      runtimeStatus());
+#else
 
   // The runtime, the call invoker and "am I on the JavaScript queue" used to be
   // three of the proxy's own arguments. Worklets 0.13 groups them into a
@@ -179,6 +194,7 @@ Value DesktopWorkletsModule::installTurboModule(Runtime &runtime,
   proxy->attachToRNRuntime(
       runtime,
       worklets::BundleModeConfig{.enabled = false, .script = nullptr, .sourceURL = ""});
+#endif
 
   heldProxy() = proxy;
   installedProxy() = proxy;

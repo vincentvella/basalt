@@ -31,6 +31,8 @@ endif()
 # package rather than pinned, for the same reason everything else here is.
 file(READ ${WORKLETS_DIR}/package.json WORKLETS_PACKAGE_JSON)
 string(JSON WORKLETS_VERSION GET "${WORKLETS_PACKAGE_JSON}" version)
+# For core/WorkletsModule.cpp, which builds against 0.10 (Expo SDK 57) as well.
+string(REGEX REPLACE "^[0-9]+\\.([0-9]+).*" "\\1" WORKLETS_MINOR "${WORKLETS_VERSION}")
 
 file(GLOB_RECURSE WORKLETS_SRC CONFIGURE_DEPENDS ${WORKLETS_CPP_DIR}/worklets/*.cpp)
 
@@ -61,6 +63,7 @@ target_compile_options(worklets_core PUBLIC
         "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/core/WorkletsCompat.h")
 target_compile_definitions(worklets_core PUBLIC
         WORKLETS_VERSION=${WORKLETS_VERSION}
+        BASALT_WORKLETS_MINOR=${WORKLETS_MINOR}
         WORKLETS_FEATURE_FLAGS=\"\")
 target_link_libraries(worklets_core folly_runtime glog hermes-engine::hermesvm)
 if(APPLE)

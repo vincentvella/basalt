@@ -120,6 +120,11 @@ reanimated::PlatformDepMethodsHolder makePlatformDepMethodsHolder() {
   // them; null keeps CSS transitions and animations on the C++ loop." That is
   // the same behaviour declining every property bought, asked for in one
   // fewer place.
+#if BASALT_REANIMATED_MINOR < 7
+  holder.cssCanRouteProperty = [](const std::string &,
+                                  const reanimated::css::EasingConfig &) { return false; };
+  holder.cssRemoveTransition = [](facebook::react::Tag, const std::string &) {};
+#endif
 
   // Hover and press pseudo-selectors, which need the view layer to report
   // pointer state per view. Not wired yet.
