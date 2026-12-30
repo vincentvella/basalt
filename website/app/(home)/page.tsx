@@ -1,4 +1,5 @@
 import { DynamicCodeBlock } from "fumadocs-ui/components/dynamic-codeblock";
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
@@ -11,6 +12,8 @@ import {
 } from "@/components/home";
 import VersionMatrix from "@/components/VersionMatrix";
 import support from "@/lib/support.json";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 /**
  * The landing page.

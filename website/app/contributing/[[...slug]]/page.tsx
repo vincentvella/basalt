@@ -58,5 +58,17 @@ export async function generateMetadata(
   const params = await props.params;
   const page = contributingSource.getPage(params.slug);
   if (!page) notFound();
-  return { title: page.data.title, description: page.data.description };
+  const image = `/og?title=${encodeURIComponent(page.data.title)}&eyebrow=Contributing`;
+  return {
+    title: page.data.title,
+    description: page.data.description,
+    alternates: { canonical: page.url },
+    openGraph: {
+      title: page.data.title,
+      description: page.data.description,
+      url: `https://basaltjs.dev${page.url}`,
+      images: [image],
+    },
+    twitter: { card: "summary_large_image", images: [image] },
+  };
 }

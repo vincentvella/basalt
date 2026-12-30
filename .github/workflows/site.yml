@@ -81,3 +81,8 @@ jobs:
             echo "$path $code"
             [ "$code" = 200 ] || exit 1
           done
+          # A page whose canonical is another page drops out of Google.
+          for path in /docs/getting-started /contributing/ARCHITECTURE; do
+            curl -s "https://basaltjs.dev$path" | grep -qF "rel=\"canonical\" href=\"https://basaltjs.dev$path\"" \
+              || { echo "$path: wrong canonical"; exit 1; }
+          done

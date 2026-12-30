@@ -26,12 +26,8 @@ export const metadata: Metadata = {
   // Without these a link to this site is a bare URL wherever it is posted.
   // The images come from the `opengraph-image` files, which Next attaches to
   // this metadata per route, so there is nothing to list here.
-  // One canonical URL per page, which the site did not declare at all. Next
-  // resolves a relative alternate against metadataBase, so "/" is the home
-  // page and each route gets its own.
-  alternates: {
-    canonical: "/",
-  },
+  // No canonical here: every route inherits this object, so one set here tells
+  // Google each page is a copy of the home page. Each page declares its own.
   openGraph: {
     type: "website",
     siteName: "Basalt",
