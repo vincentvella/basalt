@@ -3,9 +3,10 @@
 //   swift scripts/ax_click_type.swift <pid> <label> <text>
 //
 // The element is found by its accessibility label, by pid (see ax_press.swift
-// for why not System Events), and clicked with a CGEvent -- a real click, because what this checks is which native view AppKit delivers it
-// to. The text then goes in as keyboard events. Prints the role of whatever has
-// keyboard focus after the click; exits 2 without accessibility permission.
+// for why not System Events), and clicked with a CGEvent -- a real click,
+// because what this checks is which native view AppKit delivers it to. The text
+// then goes in as keyboard events. Prints the role of whatever has keyboard
+// focus after the click; exits 2 without accessibility permission.
 import AppKit
 import ApplicationServices
 import Foundation
