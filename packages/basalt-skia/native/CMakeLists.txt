@@ -126,6 +126,48 @@ set(BASALT_SKIA_DAWN "${BASALT_SKIA_DAWN_DEFAULT}" CACHE PATH
 set(BASALT_SKIA_DAWN_LIB "${BASALT_SKIA_DAWN_LIB_DEFAULT}" CACHE PATH
     "the directory holding webgpu_dawn.lib (Windows only)")
 
+# Later 3.x publishes no binary packages. It carries a manifest of release
+# archives and the script its own Xcode phase runs, which downloads them,
+# checks them against the manifest and caches them in ~/Library/Caches, so a
+# configure is only slow the first time. Dawn's headers ship in the package.
+#
+# Plain variables over the cache entries above on purpose: a build tree from
+# before the app upgraded has the old packages' paths cached.
+set(BASALT_SKIA_PREPARE ${BASALT_SKIA_DIR}/scripts/prepare-apple-binaries.sh)
+set(BASALT_SKIA_PREPARED OFF)
+if(APPLE AND NOT BASALT_SKIA_DIR STREQUAL "" AND EXISTS ${BASALT_SKIA_PREPARE})
+  set(BASALT_SKIA_PREPARED ON)
+  set(BASALT_SKIA_LIBS ${CMAKE_CURRENT_BINARY_DIR}/skia-binaries)
+  set(BASALT_SKIA_DAWN ${BASALT_SKIA_DIR}/cpp/dawn)
+  set(BASALT_SKIA_MACOS ${CMAKE_OSX_DEPLOYMENT_TARGET})
+  if(BASALT_SKIA_MACOS STREQUAL "")
+    execute_process(COMMAND sw_vers -productVersion
+      OUTPUT_VARIABLE BASALT_SKIA_MACOS OUTPUT_STRIP_TRAILING_WHITESPACE)
+  endif()
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env
+      PLATFORM_NAME=macosx "ARCHS=arm64 x86_64"
+      MACOSX_DEPLOYMENT_TARGET=${BASALT_SKIA_MACOS}
+      /bin/bash ${BASALT_SKIA_PREPARE}
+      --project-root ${BASALT_SKIA_DIR}
+      --output ${BASALT_SKIA_LIBS}
+      --assembly-root ${CMAKE_CURRENT_BINARY_DIR}/skia-assembly
+      --dawn own
+    RESULT_VARIABLE BASALT_SKIA_PREPARE_RESULT)
+  if(NOT BASALT_SKIA_PREPARE_RESULT EQUAL 0)
+    message(FATAL_ERROR
+      "basalt-skia: react-native-skia could not prepare its macOS binaries; "
+      "the reason is above. The first build downloads them from GitHub.")
+  endif()
+endif()
+
+# The same releases that dropped the packages moved presenting onto a frame
+# scheduler the host drives. The canvas asks for one or the other by this.
+set(BASALT_SKIA_FRAME_HOST 0)
+if(EXISTS ${BASALT_SKIA_DIR}/cpp/rnsurface/FrameScheduler.h)
+  set(BASALT_SKIA_FRAME_HOST 1)
+endif()
+
 # Which host this is contributing to. Everything below goes to one of
 # BASALT_PACKAGE_<HOST>_SOURCES and friends, and naming the host once is what
 # keeps the two arms from drifting into two files.
@@ -158,6 +200,13 @@ if(BASALT_SKIA_DIR STREQUAL "" OR BASALT_SKIA_LIBS STREQUAL "")
   return()
 endif()
 
+if(WIN32 AND BASALT_SKIA_FRAME_HOST)
+  message(FATAL_ERROR
+    "basalt-skia: the react-native-skia at ${BASALT_SKIA_DIR} is newer than "
+    "this platform's Windows canvas supports. Use react-native-skia 3.4.2 "
+    "on Windows.")
+endif()
+
 # Which one, said out loud: the two lines are a major version apart and the
 # next thing to go wrong will be a C++ API that moved between them.
 if(EXISTS ${BASALT_SKIA_DIR}/package.json)
@@ -188,10 +237,15 @@ if(APPLE)
   set(BASALT_SKIA_SLICE macos-arm64_x86_64)
   foreach(library libskottie libsvg libskparagraph libsksg libskshaper
                   libskunicode_libgrapheme libskunicode_core libskia)
-    set(archive
-        ${BASALT_SKIA_LIBS}/libs/${library}.xcframework/${BASALT_SKIA_SLICE}/${library}.a)
+    if(BASALT_SKIA_PREPARED)
+      string(REGEX REPLACE "^lib" "librnskia_" archive ${library})
+      set(archive ${BASALT_SKIA_LIBS}/${archive}.a)
+    else()
+      set(archive
+          ${BASALT_SKIA_LIBS}/libs/${library}.xcframework/${BASALT_SKIA_SLICE}/${library}.a)
+    endif()
     if(NOT EXISTS ${archive})
-      message(FATAL_ERROR "basalt-skia: ${archive} is missing; reinstall react-native-skia-apple-macos")
+      message(FATAL_ERROR "basalt-skia: ${archive} is missing; reinstall react-native-skia")
     endif()
     set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_APPKIT_LINK_LIBRARIES ${archive})
   endforeach()
@@ -431,7 +485,6 @@ else()
       ${BASALT_SKIA_DIR}/cpp/jsi/JSICache.cpp
       ${BASALT_SKIA_DIR}/cpp/jsi/JsiPromises.cpp
       ${BASALT_SKIA_DIR}/cpp/jsi/Promise.cpp
-      ${BASALT_SKIA_DIR}/cpp/jsi/ViewProperty.cpp
       ${BASALT_SKIA_DIR}/cpp/rnskia/RNDawnInterop.cpp
       ${BASALT_SKIA_DIR}/cpp/rnskia/RNSkGraphiteProducer.cpp
       ${BASALT_SKIA_DIR}/cpp/rnskia/RNSkManager.cpp
@@ -445,6 +498,15 @@ else()
       # somebody else's archive, which reads like a link-order problem and is
       # a file nobody compiled.
       ${BASALT_SKIA_DIR}/cpp/skia/modules/jsonreader/SkJSONReader.cpp)
+  if(BASALT_SKIA_FRAME_HOST)
+    list(APPEND BASALT_SKIA_RNSKIA_SOURCES
+         ${BASALT_SKIA_DIR}/cpp/rnwgpu/DawnBlobCache.cpp
+         ${BASALT_SKIA_DIR}/cpp/rnwgpu/DawnEventPump.cpp)
+  else()
+    # Folded into RNSkManager.cpp by the same releases.
+    list(APPEND BASALT_SKIA_RNSKIA_SOURCES
+         ${BASALT_SKIA_DIR}/cpp/jsi/ViewProperty.cpp)
+  endif()
   # The window surface, except on the one host that does not have a window to
   # give it. Win32 owns a single HWND and paints every view into it with
   # Direct2D, so there is no child surface for Dawn to configure as a
@@ -494,6 +556,10 @@ else()
   else()
     target_compile_options(basalt_skia_rnskia PRIVATE -w)
   endif()
+  # The prebuilt Skia is a release build. Without this an unoptimised build of
+  # ours takes SK_DEBUG from the missing NDEBUG, and the two halves disagree
+  # about reference counts: `fRefCnt was 0`, aborting as the process exits.
+  target_compile_definitions(basalt_skia_rnskia PRIVATE SK_RELEASE)
   if(BASALT_SKIA_BACKEND_DEFINE)
     target_compile_definitions(basalt_skia_rnskia PRIVATE
                                ${BASALT_SKIA_BACKEND_DEFINE})
@@ -526,12 +592,16 @@ else()
   # The objects, and Dawn under them.
   if(APPLE)
     # A universal slice like Skia's, so there is no architecture to pick.
-    set(BASALT_SKIA_DAWN_ARCHIVE
-        ${BASALT_SKIA_DAWN}/libs/apple/libwebgpu_dawn.xcframework/${BASALT_SKIA_SLICE}/libwebgpu_dawn.a)
+    if(BASALT_SKIA_PREPARED)
+      set(BASALT_SKIA_DAWN_ARCHIVE ${BASALT_SKIA_LIBS}/librnskia_webgpu_dawn.a)
+    else()
+      set(BASALT_SKIA_DAWN_ARCHIVE
+          ${BASALT_SKIA_DAWN}/libs/apple/libwebgpu_dawn.xcframework/${BASALT_SKIA_SLICE}/libwebgpu_dawn.a)
+    endif()
     if(NOT EXISTS ${BASALT_SKIA_DAWN_ARCHIVE})
       message(FATAL_ERROR
         "basalt-skia: ${BASALT_SKIA_DAWN_ARCHIVE} is missing; reinstall "
-        "react-native-webgpu-dawn")
+        "react-native-skia")
     endif()
     set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_APPKIT_LINK_LIBRARIES
       basalt_skia_rnskia
@@ -585,6 +655,9 @@ else()
   if(APPLE)
     set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_APPKIT_SOURCES
       ${CMAKE_CURRENT_LIST_DIR}/appkit/BasaltSkiaCanvasAppKit.mm)
+    # MetalLayerColorSpace.h, for the canvas: tagging the layer is its job now.
+    set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_SYSTEM_INCLUDES
+      ${BASALT_SKIA_DIR}/apple)
     set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_APPKIT_TESTS
       ${CMAKE_CURRENT_LIST_DIR}/tests/test_skia_module.cpp
       ${CMAKE_CURRENT_LIST_DIR}/tests/test_skia_window_surface.mm
@@ -610,6 +683,8 @@ else()
   # definition, from the configure that made the decision.
   set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_DEFINITIONS
     BASALT_HAS_SKIA_GRAPHITE=1
+    BASALT_SKIA_FRAME_HOST=${BASALT_SKIA_FRAME_HOST}
+    SK_RELEASE
     # And the backend constant, for the host's own sources: the platform
     # context and the module both include RNDawnContext.h and so reach
     # RNDawnUtils.h the same way the object library does.

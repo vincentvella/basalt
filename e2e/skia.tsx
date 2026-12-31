@@ -22,7 +22,7 @@ function App() {
     // After a frame: the picture is pushed on commit and drawn on the next
     // display cycle, so a snapshot taken synchronously here would be of an
     // empty surface and would prove the opposite of what it looks like.
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
       try {
         const image = ref.current?.makeImageSnapshot();
         if (image == null) {
@@ -37,7 +37,8 @@ function App() {
         // was drawn. Two pixels are: one inside the rectangle and one outside it
         // but inside the fill, which also tells "drew something" from "drew it
         // where I asked".
-        const pixels = image.readPixels();
+        // A promise by Skia 3.15, and the pixels themselves before it.
+        const pixels = await image.readPixels();
         const scale = image.width() / 200;
         const rgba = (x: number, y: number) => {
           const i = (Math.round(y * scale) * image.width() + Math.round(x * scale)) * 4;

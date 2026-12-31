@@ -814,6 +814,9 @@ cmake -B build-skia3 -G Ninja \
   -DBASALT_SKIA_DAWN=<app>/node_modules/react-native-webgpu-dawn
 ```
 
+By 3.15 the binaries are downloaded by Skia's own script rather than installed,
+so `BASALT_SKIA_DIR` is the only one of the three that build needs.
+
 The three variables of the second are defaults, not requirements: basalt-skia
 looks for all three in the app's `node_modules` on its own, and they are here
 because the only app on this machine with a 3.x install is kino, which is not

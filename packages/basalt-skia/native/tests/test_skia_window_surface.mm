@@ -85,8 +85,13 @@ TEST(skia_a_view_binds_to_a_layer_and_survives_a_resize) {
   // canvas provider. Constructing it installs a redraw callback on the
   // surface, so this also pins that the two fit together.
   auto view = std::make_shared<RNSkia::RNSkView>(context, surface);
+#if BASALT_SKIA_FRAME_HOST
+  view->setNativeID(7);
+  EXPECT_EQ(static_cast<int>(view->getNativeID()), 7);
+#else
   view->setNativeId(7);
   EXPECT_EQ(static_cast<int>(view->getNativeId()), 7);
+#endif
 
   // A redraw with nothing recorded, which is the state a canvas is in between
   // the layer appearing and the first picture arriving. It must do nothing

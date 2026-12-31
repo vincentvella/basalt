@@ -98,14 +98,15 @@ TEST(skia_context_makes_a_surface_that_draws) {
 #if BASALT_HAS_SKIA_GRAPHITE
   EXPECT(surface->recorder() != nullptr);
   if (auto *recorder = surface->recorder()) {
+#if BASALT_SKIA_FRAME_HOST
+    RNSkia::DawnContext::getInstance().submitRecording(recorder);
+#else
     RNSkia::DawnContext::getInstance().submitRecording(recorder->snap().get());
+#endif
   }
   sk_sp<SkImage> drawn = SkSurfaces::AsImage(surface);
   EXPECT(drawn != nullptr);
-  sk_sp<SkImage> raster =
-      drawn == nullptr
-          ? nullptr
-          : RNSkia::DawnContext::getInstance().MakeRasterImage(drawn);
+  sk_sp<SkImage> raster = basalt::skiaRasterImage(drawn);
   EXPECT(raster != nullptr);
   SkPixmap pixels;
   EXPECT(raster != nullptr && raster->peekPixels(&pixels));
@@ -159,7 +160,9 @@ TEST(skia_context_has_no_view_to_photograph_yet) {
   // React tag to the view, which is a seam each host's canvas would fill.
   // The API a `<Canvas>` actually draws and snapshots through is
   // `SkiaViewApi`, which goes by nativeId and does not come past here.
+#if !BASALT_SKIA_FRAME_HOST
   EXPECT(context.takeScreenshotFromViewTag(1) == nullptr);
+#endif
 }
 
 TEST(skia_context_reports_an_error_without_unwinding_through_skia) {
