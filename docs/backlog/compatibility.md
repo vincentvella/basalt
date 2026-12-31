@@ -224,6 +224,10 @@ Found by bundling and running a real application.
     this host decides what it points at, so the texture, the D3D interop and
     the D2D bitmap live in basalt's canvas object and `_nativeHandle` is the
     way back to it. Apple passes a `CAMetalLayer` through that same parameter.
+  - **The Win32 canvas stops at 3.4.2.** By 3.15 `RNSkWindowSurface` had
+    gained deferred presents, a present thread and more, and
+    `win32/RNSkWindowSurface.cpp` stands in for the older class. The configure
+    refuses a newer one by name.
   - **And Dawn is prebuilt for Apple and Android only.** The
     `react-native-webgpu-dawn` package carries
     `libs/apple/libwebgpu_dawn.xcframework` and `libs/android/<abi>`, nothing
@@ -253,9 +257,11 @@ Found by bundling and running a real application.
     `NSView` owning a `CAMetalLayer` and forwarding its lifecycle, because
     `RNSkWindowSurface` owns the swapchain. `"SkiaView"` is the component --
     3.x renamed it from `SkiaPictureView` -- and both descriptors are
-    registered on all three hosts. No frame scheduler, which is upstream's own
-    macOS answer: iOS arms a `CADisplayLink` and macOS presents as soon as the
-    main thread gets to it.
+    registered on all three hosts. On 3.4 there is no frame scheduler, which was
+    upstream's own macOS answer. By 3.15 upstream paces macOS too, so the
+    canvas drives `RNSkView` from a `CADisplayLink` there, on the main thread.
+    Upstream presents on a thread of its own, so that compiling a pipeline
+    cannot hold the main thread; this does not yet.
 
     It is also testable here, which the 2.x canvas never was. A `CAMetalLayer`
     off the view hierarchy, with no window and no screen, does become a Dawn

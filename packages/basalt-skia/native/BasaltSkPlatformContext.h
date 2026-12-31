@@ -56,7 +56,10 @@ class BasaltSkPlatformContext : public RNSkia::RNSkPlatformContext {
   // so this answers null rather than inventing an image: `makeViewScreenshot`
   // in the base class passes that null straight to the caller's callback,
   // which is what an app sees. backlog/compatibility.md has the view.
+  // Later 3.x stopped asking.
+#if !BASALT_SKIA_FRAME_HOST
   sk_sp<SkImage> takeScreenshotFromViewTag(size_t tag) override;
+#endif
 
   // A `require()`d asset, a file, a data URI or an http one, read off the
   // thread that asked. `core/ImageBytes.h` already answers all four for
@@ -84,5 +87,11 @@ class BasaltSkPlatformContext : public RNSkia::RNSkPlatformContext {
   // and a Skia text run resolve a family name identically.
   sk_sp<SkFontMgr> createFontMgr() override;
 };
+
+#if BASALT_HAS_SKIA_GRAPHITE
+// The image with its pixels in memory, waiting for the GPU to hand them over.
+// Null for a null image, or when they could not be read.
+sk_sp<SkImage> skiaRasterImage(const sk_sp<SkImage> &image);
+#endif
 
 } // namespace basalt

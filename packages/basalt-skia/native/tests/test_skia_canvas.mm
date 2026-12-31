@@ -23,6 +23,7 @@
 #include "SkiaPictureViewComponent.h"
 #include "SkiaViewComponent.h"
 
+#import "AppKitSnapshot.h"
 #import "RnAppKitView.h"
 
 #import <AppKit/AppKit.h>
@@ -282,8 +283,8 @@ TEST(skia_canvas_draws_a_picture_and_reads_it_back) {
   // `RNJsi::ViewProperty`, which constructs from a `jsi::Value` and nothing
   // else -- so this goes the way an app goes: `SkiaApi` builds the picture in
   // JavaScript, `SkiaViewApi.setJsiProperty` pushes it to the view by id, and
-  // `SkiaViewApi.makeImageSnapshot` reads back what the view rendered. The
-  // same three calls e2e/skia.tsx makes, with no app and no window.
+  // `SkiaViewApi.makeImageSnapshot` renders the view. The same three calls
+  // e2e/skia.tsx makes, with no app and no window.
   EXPECT(installed().runtime != nullptr);
   EXPECT(basalt::BasaltSkiaModule::manager() != nullptr);
 
@@ -315,23 +316,44 @@ TEST(skia_canvas_draws_a_picture_and_reads_it_back) {
       canvas.drawRect(SkiaApi.XYWHRect(16, 0, 16, 24), red);
       var picture = recorder.finishRecordingAsPicture();
 
-      SkiaViewApi.setJsiProperty(50, 'picture', picture);
+      // Renamed within 3.x.
+      var set = SkiaViewApi.setJSIProperty ? 'setJSIProperty' : 'setJsiProperty';
+      SkiaViewApi[set](50, 'picture', picture);
 
       var image = SkiaViewApi.makeImageSnapshot(50);
-      var pixels = image.readPixels();
-      function at(x, y) {
-        var i = (y * image.width() + x) * 4;
-        return pixels[i] + ',' + pixels[i + 1] + ',' + pixels[i + 2] + ',' + pixels[i + 3];
-      }
-      return image.width() + 'x' + image.height() + ' ' + at(8, 12) + ' ' + at(24, 12);
+      return image.width() + 'x' + image.height();
     })()
   )JS");
+
+  // The pixels through the peer's own snapshot, not `image.readPixels()`:
+  // later 3.x answers that with a promise, and this runtime has no loop to
+  // settle one.
+  EXPECT(RnAppKitSnapshotOverlays != nullptr);
+  RnAppKitSnapshotOverlays(true);
+  EXPECT_EQ(static_cast<int>(sublayerCount(view)), 2);
+  CGImageRef picture = (__bridge CGImageRef)view.layer.sublayers.lastObject.contents;
+  NSData *pixels = picture == nullptr
+      ? nil
+      : CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(picture)));
+  const auto at = [&](size_t x, size_t y) {
+    const size_t i = y * CGImageGetBytesPerRow(picture) + x * 4;
+    if (pixels == nil || i + 4 > pixels.length) {
+      return std::string("no pixel");
+    }
+    const auto *p = static_cast<const unsigned char *>(pixels.bytes) + i;
+    std::ostringstream text;
+    text << int(p[0]) << ',' << int(p[1]) << ',' << int(p[2]) << ',' << int(p[3]);
+    return text.str();
+  };
 
   // The size the canvas was laid out at, then the two samples. Spelled as one
   // string so that a failure prints everything at once: a snapshot of the
   // wrong size and a snapshot of the wrong colour are different bugs and the
   // first makes the second meaningless.
-  EXPECT_EQ(result, std::string("32x24 0,255,0,255 255,0,0,255"));
+  EXPECT_EQ(result + ' ' + at(8, 12) + ' ' + at(24, 12),
+            std::string("32x24 0,255,0,255 255,0,0,255"));
+  RnAppKitSnapshotOverlays(false);
+  EXPECT_EQ(static_cast<int>(sublayerCount(view)), 1);
 
   basalt::forgetSkiaCanvas(tag);
 }

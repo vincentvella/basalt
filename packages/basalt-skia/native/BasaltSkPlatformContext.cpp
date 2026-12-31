@@ -33,6 +33,9 @@
 #endif
 #pragma clang diagnostic pop
 
+#include <chrono>
+#include <future>
+#include <memory>
 #include <thread>
 #include <utility>
 
@@ -58,6 +61,7 @@ void BasaltSkPlatformContext::runOnMainThread(std::function<void()> func) {
   postToUiThread(std::move(func));
 }
 
+#if !BASALT_SKIA_FRAME_HOST
 sk_sp<SkImage> BasaltSkPlatformContext::takeScreenshotFromViewTag(size_t tag) {
   // Still null, and no longer for want of a view: a `<Canvas>` does mount on
   // Win32 now. What is missing is the lookup. This takes a *React tag*, and
@@ -74,6 +78,7 @@ sk_sp<SkImage> BasaltSkPlatformContext::takeScreenshotFromViewTag(size_t tag) {
   (void)tag;
   return nullptr;
 }
+#endif
 
 void BasaltSkPlatformContext::performStreamOperation(
     const std::string &sourceUri,
@@ -136,5 +141,33 @@ sk_sp<SkFontMgr> BasaltSkPlatformContext::createFontMgr() {
 #error "basalt-skia: no system font manager for this platform"
 #endif
 }
+
+#if BASALT_HAS_SKIA_GRAPHITE
+sk_sp<SkImage> skiaRasterImage(const sk_sp<SkImage> &image) {
+  if (image == nullptr) {
+    return nullptr;
+  }
+#if BASALT_SKIA_FRAME_HOST
+  if (!image->isTextureBacked()) {
+    return image;
+  }
+  // Only asynchronous now, and answered on a thread of Skia's, so waiting here
+  // does not hold up the answer. Bounded, because the caller may be the main
+  // thread; shared, because the answer may come after the wait gave up.
+  auto read = std::make_shared<std::promise<sk_sp<SkImage>>>();
+  auto raster = read->get_future();
+  RNSkia::DawnContext::getInstance().readPixels(
+      image, image->bounds(), [read, info = image->imageInfo()](auto result) {
+        read->set_value(RNSkia::DawnContext::MakeRasterImage(info, std::move(result)));
+      });
+  if (raster.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+    return nullptr;
+  }
+  return raster.get();
+#else
+  return RNSkia::DawnContext::getInstance().MakeRasterImage(image);
+#endif
+}
+#endif
 
 } // namespace basalt

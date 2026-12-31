@@ -49,6 +49,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATransaction.h>
 
+#include "BasaltSkPlatformContext.h"
 #include "BasaltSkiaModule.h"
 #include "SkiaViewComponent.h"
 
@@ -58,6 +59,9 @@
 #include "RNSkManager.h"
 #include "RNSkView.h"
 #include "RNSkWindowSurface.h"
+#if BASALT_SKIA_FRAME_HOST
+#include "MetalLayerColorSpace.h"
+#endif
 #pragma clang diagnostic pop
 
 #include <glog/logging.h>
@@ -66,6 +70,64 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+
+#if BASALT_SKIA_FRAME_HOST
+// Ticks a canvas's frame scheduler at the display's rate, while it asks.
+// Made from the view, so it follows the view between displays, and stops by
+// itself while the view is not on screen.
+@interface BasaltSkiaFrames : NSObject
+- (instancetype)initWithView:(NSView *)view
+                      canvas:(std::weak_ptr<RNSkia::RNSkView>)canvas;
+- (void)request;
+- (void)stop;
+@end
+
+@implementation BasaltSkiaFrames {
+  std::weak_ptr<RNSkia::RNSkView> _canvas;
+  CADisplayLink *_link;
+}
+
+- (instancetype)initWithView:(NSView *)view
+                      canvas:(std::weak_ptr<RNSkia::RNSkView>)canvas {
+  if (self = [super init]) {
+    _canvas = std::move(canvas);
+    _link = [view displayLinkWithTarget:self selector:@selector(onFrame:)];
+    _link.paused = YES;
+    // Common modes, so that a canvas keeps moving while a window is resized
+    // or a menu is open.
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+  }
+  return self;
+}
+
+- (void)request {
+  _link.paused = NO;
+}
+
+// The link holds its target, so without this neither is ever let go of.
+- (void)stop {
+  [_link invalidate];
+  _link = nil;
+}
+
+- (void)onFrame:(CADisplayLink *)link {
+  auto canvas = _canvas.lock();
+  if (canvas != nullptr && canvas->hasPendingAnimationFrame()) {
+    // The last quarter of the frame is left to the compositor, which is what
+    // upstream's SkiaView.mm leaves it.
+    const auto nanos = [](CFTimeInterval seconds) {
+      return static_cast<rnsurface::FrameScheduler::Nanos>(seconds * 1.0e9);
+    };
+    const auto interval = nanos(link.targetTimestamp - link.timestamp);
+    canvas->onAnimationFrame({nanos(link.timestamp), interval,
+                              nanos(link.targetTimestamp) - interval / 4});
+  }
+  if (canvas == nullptr || !canvas->hasPendingAnimationFrame()) {
+    link.paused = YES;
+  }
+}
+@end
+#endif
 
 namespace basalt {
 
@@ -102,6 +164,9 @@ struct Canvas {
   int height = 0;
   // A picture of the canvas over its layer, only while a snapshot is rendered.
   CALayer *overlay = nil;
+#if BASALT_SKIA_FRAME_HOST
+  BasaltSkiaFrames *frames = nil;
+#endif
 };
 
 std::unordered_map<facebook::react::Tag, Canvas> &canvases() {
@@ -138,6 +203,23 @@ bool canPresentNow() {
   return [[NSThread currentThread] isMainThread] && !NSApplication.sharedApplication.isHidden;
 }
 
+#if BASALT_SKIA_FRAME_HOST
+// Frames recorded while the app is hidden wait until the view is told it can
+// present again. One observer for every canvas, for the life of the process.
+void presentWhenUnhidden() {
+  static id observer = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSApplicationDidUnhideNotification
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *) {
+                for (auto &entry : canvases()) {
+                  entry.second.view->onCanPresent();
+                }
+              }];
+  (void)observer;
+}
+#endif
+
 // RnAppKitSnapshotOverlays. The picture is rendered afresh rather than read off
 // the swapchain, which has nothing to read once a frame is presented.
 void showSnapshotOverlays(bool showing) {
@@ -150,10 +232,7 @@ void showSnapshotOverlays(bool showing) {
     if (!showing || canvas.surface == nullptr || !canvas.surface->isAttached()) {
       continue;
     }
-    sk_sp<SkImage> image = canvas.view->makeImageSnapshot(nullptr);
-    image = image == nullptr
-        ? nullptr
-        : RNSkia::DawnContext::getInstance().MakeRasterImage(image);
+    sk_sp<SkImage> image = skiaRasterImage(canvas.view->makeImageSnapshot(nullptr));
     if (image == nullptr) {
       LOG(WARNING) << "SkiaView tag " << entry.first << " could not be read for a snapshot";
       continue;
@@ -212,9 +291,29 @@ bool applySkiaCanvas(RnAppKitView *view, const facebook::react::ShadowView &shad
     canvas.view = std::make_shared<RNSkia::RNSkView>(manager->getPlatformContext(),
                                                      canvas.surface);
     canvas.nativeId = nativeId;
+#if BASALT_SKIA_FRAME_HOST
+    // What the surface did when it was configured, and now leaves to whoever
+    // makes the layer. Non-opaque is what its premultiplied alpha needs.
+    const bool useP3 = manager->getPlatformContext()->prefersP3ColorSpace();
+    canvas.layer.opaque = NO;
+    RNSkia::applyCAMetalLayerColorSpace(canvas.layer, /* highBitDepth= */ false, useP3);
+    canvas.surface->setHighBitDepth(false);
+    canvas.surface->setUseP3ColorSpace(useP3);
+#endif
     // Under the view's own layer, and below nothing: a canvas has no React
     // children to sit above, and the package adds it the same way.
     [view.layer addSublayer:canvas.layer];
+#if BASALT_SKIA_FRAME_HOST
+    // Presented from the main thread, which is what RNSkView does unless it is
+    // given another, at the display's pace.
+    canvas.view->setPresentMode(rnsurface::FrameScheduler::PresentMode::kFifo);
+    canvas.frames = [[BasaltSkiaFrames alloc] initWithView:view canvas:canvas.view];
+    __weak BasaltSkiaFrames *frames = canvas.frames;
+    RNSkia::RNSkView::FrameHost host;
+    host.requestAnimationFrame = [frames] { [frames request]; };
+    canvas.view->setFrameHost(std::move(host));
+    presentWhenUnhidden();
+#else
     // Present what is queued, as soon as the main thread gets to it. This is
     // upstream's macOS answer and not a paraphrase of it: SkiaView.mm's
     // `scheduleFrame` is `_view->presentFrame()` under `#else`, where iOS arms
@@ -235,6 +334,7 @@ bool applySkiaCanvas(RnAppKitView *view, const facebook::react::ShadowView &shad
         view->presentFrame();
       }
     });
+#endif
     manager->registerSkiaView(nativeId, canvas.view);
     LOG(INFO) << "SkiaView tag " << tag << " registered as Skia view " << nativeId;
   } else if (canvas.nativeId != nativeId) {
@@ -242,7 +342,9 @@ bool applySkiaCanvas(RnAppKitView *view, const facebook::react::ShadowView &shad
     // canvas at the new id's frames.
     manager->unregisterSkiaView(canvas.nativeId);
     canvas.nativeId = nativeId;
+#if !BASALT_SKIA_FRAME_HOST
     canvas.view->setNativeId(nativeId);
+#endif
     manager->registerSkiaView(nativeId, canvas.view);
   }
 
@@ -304,6 +406,10 @@ void forgetSkiaCanvas(facebook::react::Tag tag) {
   if (RNSkia::RNSkManager *manager = BasaltSkiaModule::manager()) {
     manager->unregisterSkiaView(canvas.nativeId);
   }
+#if BASALT_SKIA_FRAME_HOST
+  canvas.view->cancelFrames();
+  [canvas.frames stop];
+#endif
   // The surface before the layer: detaching destroys the Dawn surface over it,
   // and a layer taken out of the tree with a live swapchain still on it is the
   // one order that leaves Dawn holding a handle to nothing.
