@@ -58,6 +58,31 @@ class DesktopUIScheduler final : public worklets::UIScheduler,
   }
 #endif
 
+#if BASALT_WORKLETS_MINOR > 13 || (BASALT_WORKLETS_MINOR == 13 && BASALT_WORKLETS_PATCH >= 3)
+  // Worklets 0.13.3 keeps jobs in order itself: one runs now only when none is
+  // queued or running, and what a drain leaves behind asks for another.
+  void scheduleOnUI(std::function<void()> job) override {
+    if (canInvokeSync()) {
+      invokeSync(job, [this]() { requestTrigger(); });
+      return;
+    }
+
+    UIScheduler::scheduleOnUI(std::move(job));
+    requestTrigger();
+  }
+
+ private:
+  void requestTrigger() {
+    if (!scheduledOnUI_.exchange(true)) {
+      postToUiThread([weakThis = weak_from_this()]() {
+        // Gone if the runtime was torn down by a reload.
+        if (auto self = weakThis.lock()) {
+          self->triggerUI([&self]() { self->requestTrigger(); });
+        }
+      });
+    }
+  }
+#else
   void scheduleOnUI(std::function<void()> job) override {
     // Already on the UI thread: run it now rather than a frame later, which is
     // what makes a gesture handler's worklet feel immediate.
@@ -77,6 +102,7 @@ class DesktopUIScheduler final : public worklets::UIScheduler,
       });
     }
   }
+#endif
 };
 
 // Held for reanimated, which needs the same proxy rather than a second one, and
