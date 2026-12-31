@@ -400,6 +400,107 @@ export function checkHostPackages(projectRoot: string, wanted: readonly string[]
   });
 }
 
+/**
+ * What a machine needs installed before it can build this platform's host, per
+ * desktop, as package names rather than as prose.
+ *
+ * `doctor` answers "can *this* machine build?" by looking at it. This answers
+ * "what would any machine need?" without looking, which is a different
+ * question and the one a CI runner asks: a fresh container installs first and
+ * checks afterwards.
+ *
+ * It exists because the list already existed in three places and none of them
+ * was reachable. `.github/workflows/ci.yml` apt-installs thirteen packages,
+ * `doctor` carries install hints inside its blocked messages, and an app
+ * setting up its own CI copies one of the two by hand -- and when this
+ * platform grows a dependency, the app's copy is the one nobody updates. The
+ * failure lands in somebody else's repository, which is where this project
+ * never hears about it.
+ *
+ * **Build dependencies only.** basalt's own CI installs xvfb, xdotool,
+ * x11-utils and gdb beside these, and an app needs none of them: they are for
+ * running a host headlessly and for reading a stuck one's threads. A list that
+ * mixed the two would have every app installing a debugger.
+ *
+ * Windows is the odd one and says so rather than pretending: its dependencies
+ * come from vcpkg with a triplet, not from a package manager that takes a list
+ * of names, and Visual Studio itself is not installable this way at all.
+ */
+export interface SystemDependencies {
+  /** What installs them, or null where nothing can. */
+  manager: 'apt' | 'brew' | 'vcpkg' | null;
+  /** The package names, in that manager's spelling. */
+  packages: string[];
+  /** A command that installs them all, ready to run, or null. */
+  install: string | null;
+  /** What a person still has to do themselves. */
+  manual: string[];
+}
+
+export function systemDependencies(desktop: string): SystemDependencies {
+  if (desktop === 'linux') {
+    // GTK and Pango are the view layer; the rest are React Native's own C++
+    // dependencies, which this platform links rather than vendors. clang
+    // because React Native is a clang codebase built -Werror; see
+    // docs/DECISIONS.md.
+    const packages = [
+      'build-essential',
+      'clang',
+      'cmake',
+      'ninja-build',
+      'pkg-config',
+      'ccache',
+      'libgtk-4-dev',
+      'libpango1.0-dev',
+      'libglib2.0-dev',
+      'libgoogle-glog-dev',
+      'libboost-dev',
+      'libboost-regex-dev',
+      'libfmt-dev',
+      'libdouble-conversion-dev',
+      'libgflags-dev',
+      'libssl-dev',
+      'libcurl4-openssl-dev',
+    ];
+    return {
+      manager: 'apt',
+      packages,
+      install: `sudo apt-get install -y ${packages.join(' ')}`,
+      manual: [],
+    };
+  }
+
+  if (desktop === 'macos') {
+    // Everything else comes with the command line tools, which brew cannot
+    // install and `xcode-select --install` can.
+    const packages = ['cmake', 'ninja', 'ccache'];
+    return {
+      manager: 'brew',
+      packages,
+      install: `brew install ${packages.join(' ')}`,
+      manual: ['xcode-select --install, for the macOS SDK'],
+    };
+  }
+
+  if (desktop === 'windows') {
+    return {
+      manager: 'vcpkg',
+      packages: ['boost-regex', 'fmt', 'glog', 'double-conversion', 'gflags', 'openssl', 'curl'],
+      // Named with the triplet because the default is x86 and this platform is
+      // 64-bit, which is a mistake that costs a full build to discover.
+      install:
+        'vcpkg install --triplet x64-windows ' +
+        'boost-regex fmt glog double-conversion gflags openssl curl',
+      manual: [
+        'Visual Studio 2022 with the Desktop development with C++ workload, which vcpkg cannot install',
+        'cmake and ninja, which that workload includes',
+      ],
+    };
+  }
+
+  return {manager: null, packages: [], install: null, manual: []};
+}
+
 export function doctor(
   root: string = process.cwd(),
   versionsFile: string = path.join(__dirname, '..', '..', 'supported-versions.json'),
@@ -426,6 +527,36 @@ export function doctor(
 export function main(argv: string[]): number {
   const args = argv[0] === 'doctor' ? argv.slice(1) : argv;
   const root = args[0] != null && !args[0].startsWith('-') ? path.resolve(args[0]) : process.cwd();
+
+  // `--dependencies [desktop]` asks what a machine would need rather than what
+  // this one has, which is what a CI runner wants before it has anything. It
+  // answers for this machine's desktop unless told another, so a workflow can
+  // say `--dependencies linux` from anywhere.
+  const wants = args.indexOf('--dependencies');
+  if (wants !== -1) {
+    const named = args[wants + 1];
+    const desktop = named != null && !named.startsWith('-') ? named : currentDesktop();
+    if (desktop == null) {
+      process.stderr.write(
+        'basalt-core doctor --dependencies: no desktop for this machine; name one ' +
+          '(linux, macos, windows)\n',
+      );
+      return 1;
+    }
+    const dependencies = systemDependencies(desktop);
+    if (dependencies.manager == null) {
+      process.stderr.write(`basalt-core doctor --dependencies: no such desktop: ${desktop}\n`);
+      return 1;
+    }
+    if (args.includes('--json')) {
+      process.stdout.write(`${JSON.stringify({desktop, ...dependencies}, null, 2)}\n`);
+      return 0;
+    }
+    // Bare, one per line, so `$(... --dependencies linux)` is a package list a
+    // shell can hand straight to apt.
+    process.stdout.write(`${dependencies.packages.join('\n')}\n`);
+    return 0;
+  }
 
   const result = doctor(root);
   if (result.reason != null) {
