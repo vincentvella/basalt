@@ -187,8 +187,13 @@ target_include_directories(basalt_win32_view PUBLIC win32)
 #
 # Header-only is the constraint, not a preference: this library links no core,
 # so anything it takes from there has to be `inline`.
-target_include_directories(basalt_win32_view PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../basalt-core/native/core)
+#
+# Found through the basalt_core target, which exists by here whoever added it,
+# rather than at ../../basalt-core: that sibling holds in this repository and in
+# node_modules, and in nothing else, so a host package unpacked on its own (an
+# app's CI packing it to a temp folder) failed on ScrollIndicator.h.
+get_target_property(basalt_core_source_dir basalt_core SOURCE_DIR)
+target_include_directories(basalt_win32_view PUBLIC ${basalt_core_source_dir}/core)
 # dxguid is for the effect CLSIDs, and it is the kind of thing that only a
 # linker tells you: `CLSID_D2D1Shadow` and its siblings are `DEFINE_GUID`
 # declarations in d2d1effects.h, so the symbols live in that library rather
