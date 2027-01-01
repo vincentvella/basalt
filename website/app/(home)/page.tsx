@@ -501,6 +501,9 @@ export default function Home() {
       <DesktopApis />
       <Differs />
       <Expect />
+      <p className="px-6 pb-8 text-center text-sm text-fd-muted-foreground">
+        This website counts page views and errors with PostHog, without cookies.
+      </p>
     </main>
   );
 }
