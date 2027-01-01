@@ -139,8 +139,13 @@ target_include_directories(basalt_appkit_view PUBLIC appkit)
 #
 # Header-only is the constraint, not a preference: this library links no core,
 # so anything it takes from there has to be `inline`.
-target_include_directories(basalt_appkit_view PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../basalt-core/native/core)
+#
+# Found through the basalt_core target, which exists by here whoever added it,
+# rather than at ../../basalt-core: that sibling holds in this repository and in
+# node_modules, and in nothing else, so a host package unpacked on its own (an
+# app's CI packing it to a temp folder) failed on ScrollIndicator.h.
+get_target_property(basalt_core_source_dir basalt_core SOURCE_DIR)
+target_include_directories(basalt_appkit_view PUBLIC ${basalt_core_source_dir}/core)
 # CoreImage is here for one prop: an <Image>'s `blurRadius`, which Core Graphics
 # has no filter of its own for. See RnBlurredImageCreate.
 target_link_libraries(basalt_appkit_view PUBLIC
